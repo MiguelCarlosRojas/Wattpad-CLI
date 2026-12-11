@@ -8,7 +8,7 @@ export class LibraryService {
     const local = LocalStore.loadLibrary();
     const session = SessionManager.getSession();
 
-    if (session && session.token) {
+    if (session && (session.token || session.cookies)) {
       try {
         const remote = await WattpadApiClient.getLibrary(session);
         if (remote.length > 0) {

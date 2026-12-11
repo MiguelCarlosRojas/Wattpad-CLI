@@ -15,18 +15,6 @@ export class ConversationView implements ViewInterface {
   constructor(conversation: InboxConversation, onBack: () => void) {
     this.conversation = conversation;
     this.onBack = onBack;
-
-    // Mensaje inicial a partir del snippet de la conversación
-    this.messages = [
-      {
-        id: 'msg-1',
-        senderUsername: conversation.withUsername,
-        senderDisplayName: conversation.withDisplayName,
-        text: conversation.lastMessageSnippet,
-        sentAt: conversation.lastMessageDate,
-        isMine: false,
-      },
-    ];
   }
 
   public render(width: number, height: number): string[] {
@@ -36,6 +24,11 @@ export class ConversationView implements ViewInterface {
     lines.push(...HeaderComponent.render({ width, connectedUser: user }));
     lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Conversación con @${this.conversation.withUsername}${COLORS.RESET} (${this.conversation.withDisplayName})`);
     lines.push('');
+
+    if (this.messages.length === 0) {
+      lines.push(`  ${COLORS.TEXT_MUTED}La API disponible no permite cargar el historial de mensajes de esta conversación.${COLORS.RESET}`);
+      lines.push('');
+    }
 
     this.messages.forEach((m) => {
       const senderStyle = m.isMine ? `${COLORS.BOLD}${COLORS.ORANGE}Tú${COLORS.RESET}` : `${COLORS.BOLD}${COLORS.INFO}@${m.senderUsername}${COLORS.RESET}`;

@@ -61,7 +61,7 @@ export class WattpadApiClient {
   /**
    * Valida si una sesión es legítima y activa en Wattpad
    */
-  public static async getProfile(username: string, session?: UserSession): Promise<WattpadUserProfile | null> {
+  public static async getProfile(username: string, session?: UserSession, identityId?: string): Promise<WattpadUserProfile | null> {
     try {
       const url = `${env.WATTPAD_API_BASE_URL}/users/${encodeURIComponent(username)}?fields=id,username,name,description,avatar,numFollowers,numFollowing,numStoriesPublished,verified`;
       const res = await fetch(url, {
@@ -71,9 +71,11 @@ export class WattpadApiClient {
       if (!res.ok) return null;
       const data = await res.json() as any;
       const actualUsername = typeof data.username === 'string' ? data.username : '';
-      const id = data.id;
-      if (!actualUsername || id === undefined || id === null || String(id).length === 0) return null;
+      const remoteId = data.id === undefined || data.id === null ? undefined : String(data.id);
+      const id = remoteId || identityId;
+      if (!actualUsername || !id) return null;
       if (actualUsername.toLowerCase() !== username.toLowerCase()) return null;
+      if (remoteId && identityId && remoteId !== identityId) return null;
       return {
         id: String(id), username: actualUsername,
         displayName: data.name || actualUsername,
@@ -90,11 +92,26 @@ export class WattpadApiClient {
     }
   }
 
-  public static async verifySession(session: UserSession): Promise<boolean> {
-    // No se usa el endpoint público del perfil para validar credenciales:
-    // responde igual aunque el token no pertenezca a la cuenta indicada.
-    void session;
-    return false;
+  public static async verifySession(session: UserSession): Promise<'connected' | 'expired' | 'offline'> {
+    if (!session.userId || (!session.token && !session.cookies)) return 'expired';
+    try {
+      // Biblioteca privada ya utilizada por la aplicación. Solo un JSON válido
+      // de la cuenta confirma la sesión; el perfil público no se usa como prueba.
+      // Wattpad's current v3 route keys this resource by username. The numeric
+      // account id returns HTTP 400 and cannot validate the session.
+      const url = `${env.WATTPAD_API_BASE_URL}/users/${encodeURIComponent(session.username)}/library?limit=1`;
+      const response = await fetch(url, {
+        headers: this.getHeaders(session),
+        signal: AbortSignal.timeout(env.WATTPAD_TIMEOUT_MS),
+      });
+      if (response.status === 401) return 'expired';
+      if (response.status === 403) return 'offline';
+      if (!response.ok) return 'offline';
+      const body = await response.json() as { stories?: unknown };
+      return Array.isArray(body.stories) ? 'connected' : 'offline';
+    } catch {
+      return 'offline';
+    }
   }
 
   /**
@@ -150,9 +167,9 @@ export class WattpadApiClient {
    * Obtiene la biblioteca del usuario autenticado
    */
   public static async getLibrary(session: UserSession): Promise<LibraryItem[]> {
-    if (!session || !session.token) return [];
+    if (!session || (!session.token && !session.cookies)) return [];
     try {
-      const url = `${env.WATTPAD_API_BASE_URL}/users/${session.userId}/library?limit=30&fields=stories(id,title,description,cover,user(name,username),parts(id,title),modifyDate,categories)`;
+      const url = `${env.WATTPAD_API_BASE_URL}/users/${encodeURIComponent(session.username)}/library?limit=30&fields=stories(id,title,description,cover,user(name,username),parts(id,title),modifyDate,categories)`;
       const res = await fetch(url, {
         headers: this.getHeaders(session),
         signal: AbortSignal.timeout(env.WATTPAD_TIMEOUT_MS),
@@ -185,7 +202,7 @@ export class WattpadApiClient {
    * Obtiene las conversaciones del buzón
    */
   public static async getInbox(session: UserSession): Promise<InboxConversation[]> {
-    if (!session || !session.token) return [];
+    if (!session || (!session.token && !session.cookies)) return [];
     try {
       const url = `${env.WATTPAD_API_BASE_URL}/inbox?limit=20`;
       const res = await fetch(url, {
@@ -200,11 +217,11 @@ export class WattpadApiClient {
 
       return convs.map((c: any): InboxConversation => ({
         id: String(c.id),
-        withUsername: c.user?.username || 'Usuario',
-        withDisplayName: c.user?.name || c.user?.username || 'Usuario',
+        withUsername: c.user?.username || '',
+        withDisplayName: c.user?.name || c.user?.username || '',
         withAvatar: c.user?.avatar,
-        lastMessageSnippet: c.last_message?.text || c.snippet || 'Mensaje de Wattpad',
-        lastMessageDate: c.last_message?.create_date || new Date().toISOString(),
+        lastMessageSnippet: c.last_message?.text || c.snippet || '',
+        lastMessageDate: c.last_message?.create_date || '',
         unread: Boolean(c.unread),
         unreadCount: c.unread_count || 0,
       }));
@@ -217,7 +234,7 @@ export class WattpadApiClient {
    * Obtiene notificaciones de la cuenta
    */
   public static async getNotifications(session: UserSession): Promise<UserNotification[]> {
-    if (!session || !session.token) return [];
+    if (!session || (!session.token && !session.cookies)) return [];
     try {
       const url = `${env.WATTPAD_API_BASE_URL}/notifications?limit=20`;
       const res = await fetch(url, {
@@ -228,14 +245,14 @@ export class WattpadApiClient {
       if (!res.ok) return [];
 
       const data = await res.json();
-      const notifs = data.notifications || [];
+      const notifs = (data.notifications || []).filter((n: any) => n && n.id != null && n.title && n.type);
 
       return notifs.map((n: any): UserNotification => ({
-        id: String(n.id || Math.random()),
-        type: n.type || 'system',
-        title: n.title || 'Notificación de Wattpad',
+        id: String(n.id),
+        type: n.type,
+        title: n.title,
         message: n.message || n.text || '',
-        createdAt: n.create_date || new Date().toISOString(),
+        createdAt: n.create_date || '',
         read: Boolean(n.read),
         targetUrl: n.target_url,
       }));

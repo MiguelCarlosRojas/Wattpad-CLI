@@ -13,78 +13,81 @@ export class LoginView implements ViewInterface {
   private inputMode: 'none' | 'token-user' | 'token-val' = 'none';
   private inputUser = '';
   private inputToken = '';
-
+  private authController: AbortController | null = null;
+  private pendingUsername: string | null = null;
   private onLoginSuccess: () => void;
   private onBack: () => void;
+  private onChange: () => void;
 
   private items: MenuItem[] = [
-    { id: 'browser', label: 'Iniciar con Navegador (Oficial)', subtitle: 'Abre Wattpad en el navegador y captura la sesión' },
-    { id: 'token', label: 'Introducir Token de sesión', subtitle: 'Pega tu token de autenticación de Wattpad' },
+    { id: 'browser', label: 'Iniciar con Navegador (Oficial)', subtitle: 'Abre una ventana aislada y espera la confirmación real de Wattpad' },
+    { id: 'token', label: 'Introducir Token de sesión', subtitle: 'Solo se guardará si Wattpad ofrece una validación verificable' },
     { id: 'back', label: 'Volver', subtitle: 'Regresar a la pantalla de bienvenida' },
   ];
 
-  constructor(onLoginSuccess: () => void, onBack: () => void) {
+  constructor(onLoginSuccess: () => void, onBack: () => void, onChange: () => void = () => {}) {
     this.onLoginSuccess = onLoginSuccess;
     this.onBack = onBack;
+    this.onChange = onChange;
   }
 
   public render(width: number, height: number): string[] {
     const lines: string[] = [];
-
     lines.push(...HeaderComponent.render({ width }));
-
     lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Iniciar sesión en Wattpad${COLORS.RESET}`);
     lines.push('');
 
-    if (this.isLoading) {
-      lines.push(`  ${COLORS.ORANGE}⏳ Conectando con Wattpad... Por favor espera.${COLORS.RESET}`);
+    if (this.pendingUsername) {
+      lines.push(`  ${COLORS.SUCCESS}✓ Autenticación completada correctamente.${COLORS.RESET}`);
       lines.push('');
+      lines.push(`  Cuenta: @${this.pendingUsername}`);
+      lines.push('  Estado: Sesión activa y perfil comprobado');
+      lines.push('');
+      lines.push(`  ${COLORS.TEXT_MUTED}Presiona Enter para continuar.${COLORS.RESET}`);
     } else if (this.statusMessage) {
-      lines.push(`  ${this.statusMessage}`);
+      lines.push(`  ${this.isLoading ? COLORS.ORANGE : COLORS.INFO}${this.statusMessage}${COLORS.RESET}`);
+      if (this.isLoading && this.authController) lines.push(`  ${COLORS.TEXT_MUTED}Esc cancela la operación.${COLORS.RESET}`);
       lines.push('');
     }
 
-    if (this.inputMode === 'none') {
-      const menuLines = MenuListComponent.render(this.items, this.selectedIndex, {
-        indent: 2,
-        extraSpacing: true,
-      });
-      lines.push(...menuLines);
+    if (this.inputMode === 'none' && !this.pendingUsername) {
+      lines.push(...MenuListComponent.render(this.items, this.selectedIndex, { indent: 2, extraSpacing: true }));
     } else if (this.inputMode === 'token-user') {
-      lines.push('  Ingresa tu nombre de usuario de Wattpad:');
+      lines.push('  Ingresa el nombre de usuario asociado:');
       lines.push(`  ${COLORS.ORANGE}❯${COLORS.RESET} ${this.inputUser}_`);
-      lines.push('');
-      lines.push(`  ${COLORS.TEXT_MUTED}[Presiona Enter para continuar, Esc para cancelar]${COLORS.RESET}`);
+      lines.push(`  ${COLORS.TEXT_MUTED}[Enter continúa, Esc cancela]${COLORS.RESET}`);
     } else if (this.inputMode === 'token-val') {
       lines.push(`  Usuario: @${this.inputUser}`);
-      lines.push('  Pega o introduce tu token de sesión:');
-      const masked = this.inputToken.length > 8 ? `${this.inputToken.substring(0, 4)}••••${this.inputToken.slice(-4)}` : this.inputToken;
-      lines.push(`  ${COLORS.ORANGE}❯${COLORS.RESET} ${masked}_`);
-      lines.push('');
-      lines.push(`  ${COLORS.TEXT_MUTED}[Presiona Enter para verificar, Esc para cancelar]${COLORS.RESET}`);
+      lines.push('  Introduce el token (se oculta mientras escribes):');
+      lines.push(`  ${COLORS.ORANGE}❯${COLORS.RESET} ${'•'.repeat(Math.min(this.inputToken.length, 32))}_`);
+      lines.push(`  ${COLORS.TEXT_MUTED}[Enter verifica, Esc cancela]${COLORS.RESET}`);
     }
 
-    const currentLines = lines.length;
-    const remaining = Math.max(1, height - currentLines - 4);
-    for (let i = 0; i < remaining; i++) {
-      lines.push('');
-    }
-
-    lines.push(...FooterComponent.render(['↑↓ Navegar', 'Enter Confirmar', 'Esc Volver', 'Ctrl+C Salir'], width));
+    const remaining = Math.max(1, height - lines.length - 4);
+    for (let i = 0; i < remaining; i++) lines.push('');
+    lines.push(...FooterComponent.render(['↑↓ Navegar', 'Enter Confirmar', 'Esc Cancelar/Volver', 'Ctrl+C Salir'], width));
     return lines;
   }
 
   public async handleKey(event: KeyPressEvent): Promise<void> {
+    if (this.authController && event.key === 'escape') {
+      this.authController.abort();
+      this.statusMessage = 'Cancelando autenticación y cerrando el navegador…';
+      this.onChange();
+      return;
+    }
+    if (this.pendingUsername) {
+      if (event.key === 'enter') this.onLoginSuccess();
+      return;
+    }
     if (this.isLoading) return;
 
     if (this.inputMode === 'token-user') {
       if (event.key === 'escape') {
         this.inputMode = 'none';
-        this.statusMessage = '';
+        this.inputUser = '';
       } else if (event.key === 'enter') {
-        if (this.inputUser.trim()) {
-          this.inputMode = 'token-val';
-        }
+        if (this.inputUser.trim()) this.inputMode = 'token-val';
       } else if (event.key === 'backspace') {
         this.inputUser = this.inputUser.slice(0, -1);
       } else if (event.key.length === 1 && !event.ctrl && !event.alt) {
@@ -96,19 +99,20 @@ export class LoginView implements ViewInterface {
     if (this.inputMode === 'token-val') {
       if (event.key === 'escape') {
         this.inputMode = 'none';
-      } else if (event.key === 'enter') {
-        if (this.inputToken.trim()) {
-          this.isLoading = true;
-          this.statusMessage = `${COLORS.INFO}Verificando token con Wattpad...${COLORS.RESET}`;
-          const res = await AuthService.loginWithToken(this.inputToken, this.inputUser);
+        this.inputToken = '';
+      } else if (event.key === 'enter' && this.inputToken.trim()) {
+        this.isLoading = true;
+        this.statusMessage = 'Verificando la credencial con Wattpad…';
+        this.onChange();
+        const token = this.inputToken;
+        try {
+          const result = await AuthService.loginWithToken(token, this.inputUser);
+          this.statusMessage = result.success ? result.message : `✗ ${result.message}`;
+        } finally {
+          this.inputToken = '';
           this.isLoading = false;
-          if (res.success) {
-            this.statusMessage = `${COLORS.SUCCESS}✓ ${res.message}${COLORS.RESET}`;
-            this.onLoginSuccess();
-          } else {
-            this.statusMessage = `${COLORS.ERROR}✗ ${res.message}${COLORS.RESET}`;
-            this.inputMode = 'none';
-          }
+          this.inputMode = 'none';
+          this.onChange();
         }
       } else if (event.key === 'backspace') {
         this.inputToken = this.inputToken.slice(0, -1);
@@ -126,25 +130,39 @@ export class LoginView implements ViewInterface {
       this.onBack();
     } else if (event.key === 'enter') {
       const selected = this.items[this.selectedIndex];
-      if (selected.id === 'browser') {
-        this.isLoading = true;
-        this.statusMessage = `${COLORS.INFO}Abriendo navegador para iniciar sesión en Wattpad...${COLORS.RESET}`;
-        const res = await AuthService.loginWithBrowser();
-        this.isLoading = false;
-        if (res.success) {
-          this.statusMessage = `${COLORS.SUCCESS}✓ ${res.message}${COLORS.RESET}`;
-          this.onLoginSuccess();
-        } else {
-          this.statusMessage = `${COLORS.ERROR}✗ ${res.message}${COLORS.RESET}`;
-        }
-      } else if (selected.id === 'token') {
+      if (selected?.id === 'browser') await this.startBrowserLogin();
+      else if (selected?.id === 'token') {
         this.inputMode = 'token-user';
         this.inputUser = '';
         this.inputToken = '';
         this.statusMessage = '';
-      } else if (selected.id === 'back') {
-        this.onBack();
+      } else if (selected?.id === 'back') this.onBack();
+    }
+  }
+
+  private async startBrowserLogin(): Promise<void> {
+    this.authController = new AbortController();
+    this.isLoading = true;
+    this.statusMessage = 'Iniciando autenticación…';
+    this.onChange();
+    try {
+      const result = await AuthService.loginWithBrowser({
+        signal: this.authController.signal,
+        onProgress: (message) => {
+          this.statusMessage = message;
+          this.onChange();
+        },
+      });
+      if (result.success && result.session) {
+        this.pendingUsername = result.session.username;
+        this.statusMessage = '';
+      } else {
+        this.statusMessage = `✗ ${result.message}`;
       }
+    } finally {
+      this.authController = null;
+      this.isLoading = false;
+      this.onChange();
     }
   }
 }

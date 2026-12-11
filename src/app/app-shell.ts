@@ -238,7 +238,8 @@ export class AppShell {
       },
       () => {
         this.nav.popView();
-      }
+      },
+      () => this.requestRender()
     );
   }
 
@@ -249,7 +250,8 @@ export class AppShell {
       },
       () => {
         this.nav.popView();
-      }
+      },
+      () => this.requestRender()
     );
   }
 

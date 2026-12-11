@@ -41,4 +41,19 @@ export interface AuthState {
   statusMessage: string;
 }
 
+export type AuthProgress = (message: string) => void;
+
+export type BrowserAuthFailureReason =
+  | 'cancelled'
+  | 'browser-not-found'
+  | 'browser-launch-failed'
+  | 'wattpad-unavailable'
+  | 'timeout'
+  | 'not-authenticated'
+  | 'profile-unavailable';
+
+export type BrowserAuthResult =
+  | { success: true; session: UserSession }
+  | { success: false; reason: BrowserAuthFailureReason; message: string };
+
 export type AuthMode = 'welcome' | 'login' | 'register';

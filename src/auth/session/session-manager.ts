@@ -23,14 +23,21 @@ export class SessionManager {
     if (saved && hasRealIdentity && (saved.token || saved.cookies)) {
       this.status = 'verifying';
       this.currentSession = saved;
-      try {
-        const isValid = await WattpadApiClient.verifySession(saved);
-        this.status = isValid ? 'connected' : 'offline';
-        if (isValid) saved.lastVerifiedAt = new Date().toISOString();
-      } catch {
-        this.status = 'offline';
+      const verification = await WattpadApiClient.verifySession(saved);
+      this.status = verification;
+      if (verification === 'connected') {
+        saved.lastVerifiedAt = new Date().toISOString();
+        LocalStore.saveSession(saved);
+        return true;
       }
-      return true;
+      if (verification === 'expired') {
+        saved.verified = false;
+        LocalStore.clearSession();
+        return false;
+      }
+      // Un error de red/API conserva la sesión cifrada y los datos locales;
+      // no se interpreta como credenciales válidas ni como sesión expirada.
+      return saved.verified;
     }
     this.currentSession = null;
     this.status = 'unauthenticated';
@@ -42,13 +49,13 @@ export class SessionManager {
   }
 
   public static setSession(session: UserSession): void {
+    LocalStore.saveSession(session);
     this.currentSession = session;
     this.status = 'connected';
-    LocalStore.saveSession(session);
   }
 
   public static isAuthenticated(): boolean {
-    return this.currentSession !== null && this.currentSession.verified && Boolean(this.currentSession.userId && this.currentSession.username);
+    return this.status !== 'expired' && this.currentSession !== null && this.currentSession.verified && Boolean(this.currentSession.userId && this.currentSession.username);
   }
 
   public static getUsername(): string | null {

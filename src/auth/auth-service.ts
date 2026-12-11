@@ -1,85 +1,68 @@
-import { UserSession } from '../shared/types/auth.types';
+import { AuthProgress, BrowserAuthResult, UserSession } from '../shared/types/auth.types';
 import { SessionManager } from './session/session-manager';
-import { WattpadApiClient } from '../infrastructure/wattpad/wattpad-api';
 
 export class AuthService {
-  /**
-   * Inicia sesión utilizando el navegador integrado con Playwright
-   */
-  public static async loginWithBrowser(): Promise<{ success: boolean; message: string; session?: UserSession }> {
+  public static async loginWithBrowser(options: { signal?: AbortSignal; onProgress?: AuthProgress } = {}): Promise<{ success: boolean; message: string; session?: UserSession; reason?: string }> {
     try {
       const { BrowserAuth } = await import('../infrastructure/browser/browser-auth');
-      const session = await BrowserAuth.launchAuthFlow('login');
-      if (session && session.verified && session.userId && session.username) {
-        SessionManager.setSession(session);
-        return {
-          success: true,
-          message: `Sesión iniciada correctamente como @${session.username}`,
-          session,
-        };
+      const result: BrowserAuthResult = await BrowserAuth.launchAuthFlow('login', options);
+      if (!result.success) return { success: false, reason: result.reason, message: result.message };
+      if (!result.session.verified || !result.session.userId || !result.session.username) {
+        return { success: false, reason: 'not-authenticated', message: 'Wattpad no confirmó una identidad autenticada; no se guardó la sesión.' };
       }
+      SessionManager.setSession(result.session);
       return {
-        success: false,
-        message: 'No se detectó inicio de sesión en el navegador.',
+        success: true,
+        message: `Autenticación completada correctamente como @${result.session.username}`,
+        session: result.session,
       };
-    } catch (err: any) {
+    } catch (error) {
       return {
         success: false,
-        message: `Error al abrir el navegador: ${err.message}`,
+        reason: 'browser-launch-failed',
+        message: `No se pudo completar la autenticación: ${error instanceof Error ? error.message : 'error inesperado'}`,
       };
     }
   }
 
-  /**
-   * Inicia sesión con token directo de Wattpad
-   */
   public static async loginWithToken(token: string, username: string): Promise<{ success: boolean; message: string; session?: UserSession }> {
     const cleanToken = token.trim();
     const cleanUser = username.trim().replace(/^@/, '');
-
-    if (!cleanToken) {
-      return { success: false, message: 'El token de sesión no puede estar vacío.' };
-    }
-
+    if (!cleanToken) return { success: false, message: 'El token de sesión no puede estar vacío.' };
     if (!cleanUser) return { success: false, message: 'Introduce el usuario asociado al token.' };
-    const profile = await WattpadApiClient.getProfile(cleanUser, {
-      userId: '', username: cleanUser, displayName: cleanUser, token: cleanToken,
-      createdAt: new Date().toISOString(), verified: false,
-    });
-    if (!profile) return { success: false, message: 'Wattpad no devolvió un perfil verificable; no se guardó la sesión.' };
-    return { success: false, message: 'El perfil público no demuestra que el token pertenezca a esa cuenta. Wattpad no ofrece aquí un endpoint de identidad autenticada verificado; usa el inicio mediante navegador.' };
+
+    // A public profile lookup does not validate a credential. Wattpad has no
+    // current public identity endpoint documented for arbitrary session tokens.
+    void cleanToken;
+    return {
+      success: false,
+      message: 'Wattpad no ofrece un endpoint público documentado para validar este token. No se guardó. Usa el inicio en la ventana oficial.',
+    };
   }
 
-  /**
-   * Registra una nueva cuenta abriendo el registro oficial en Wattpad
-   */
-  public static async registerWithBrowser(): Promise<{ success: boolean; message: string; session?: UserSession }> {
+  public static async registerWithBrowser(options: { signal?: AbortSignal; onProgress?: AuthProgress } = {}): Promise<{ success: boolean; message: string; session?: UserSession; reason?: string }> {
     try {
       const { BrowserAuth } = await import('../infrastructure/browser/browser-auth');
-      const session = await BrowserAuth.launchAuthFlow('register');
-      if (session && session.verified && session.userId && session.username) {
-        SessionManager.setSession(session);
-        return {
-          success: true,
-          message: `Cuenta registrada e iniciada como @${session.username}`,
-          session,
-        };
+      const result: BrowserAuthResult = await BrowserAuth.launchAuthFlow('register', options);
+      if (!result.success) return { success: false, reason: result.reason, message: result.message };
+      if (!result.session.verified || !result.session.userId || !result.session.username) {
+        return { success: false, reason: 'not-authenticated', message: 'Wattpad no confirmó la nueva cuenta; no se guardó la sesión.' };
       }
+      SessionManager.setSession(result.session);
       return {
-        success: false,
-        message: 'Registro no completado en el navegador.',
+        success: true,
+        message: `Cuenta registrada e iniciada como @${result.session.username}`,
+        session: result.session,
       };
-    } catch (err: any) {
+    } catch (error) {
       return {
         success: false,
-        message: `Error en registro: ${err.message}`,
+        reason: 'browser-launch-failed',
+        message: `No se pudo completar el registro: ${error instanceof Error ? error.message : 'error inesperado'}`,
       };
     }
   }
 
-  /**
-   * Cierra la sesión activa
-   */
   public static logout(): void {
     SessionManager.logout();
   }

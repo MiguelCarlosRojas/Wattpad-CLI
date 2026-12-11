@@ -6,6 +6,15 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ---
 
+## [0.0.4] - 2026-12-11
+
+### Corregido
+- Detecta la identidad real desde el modelo autenticado de Wattpad y conserva un perfil parcial basado solo en campos reales cuando el endpoint publico no esta disponible.
+- Evita depender de nombres de cookie o perfiles ficticios; las sesiones se guardan con cifrado autenticado y permisos restringidos.
+- Corrige las rutas de biblioteca para usar el nombre de usuario aceptado por la API v3.
+- Mantiene la sesion guardada si no se puede verificar por red o una respuesta inesperada.
+- El buzón ya no presenta el snippet como si fuera el historial de mensajes.
+
 ## [0.0.3] — 2026-12-11
 
 ### Corregido

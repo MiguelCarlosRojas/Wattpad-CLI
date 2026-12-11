@@ -12,6 +12,7 @@ export interface EnvConfig {
   WATTPAD_API_BASE_URL: string;
   WATTPAD_AUTH_URL: string;
   WATTPAD_TIMEOUT_MS: number;
+  WATTPAD_AUTH_TIMEOUT_MS: number;
   WATTPAD_USER_AGENT: string;
   WATTPAD_VAULT_SALT: string;
   WATTPAD_BROWSER_EXECUTABLE_PATH?: string;
@@ -26,29 +27,33 @@ export interface EnvConfig {
   UPDATE_CHECK_INTERVAL_HOURS: number;
 }
 
-function parseEnvFile(filePath: string): void {
+function parseEnvFile(filePath: string, protectedNames: Set<string>, loadedNames: Set<string>, allowOverride: boolean): void {
   if (!fs.existsSync(filePath)) return;
   for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
     const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
-    if (!match || process.env[match[1]] !== undefined) continue;
+    if (!match || protectedNames.has(match[1]) || (loadedNames.has(match[1]) && !allowOverride)) continue;
     let value = match[2];
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1);
     }
     process.env[match[1]] = value;
+    loadedNames.add(match[1]);
   }
 }
 
 function loadEnvironmentFiles(): void {
+  const protectedNames = new Set(Object.keys(process.env));
+  const loadedNames = new Set<string>();
   // Development config is resolved from this module, never from an arbitrary cwd.
   const projectConfig = path.resolve(import.meta.dir, '../../../.env.production');
+  parseEnvFile(projectConfig, protectedNames, loadedNames, false);
   // The installed app keeps personal production config outside the replaceable app folder.
   const dataRoot = process.env.WATTPAD_DATA_DIR
     ? path.resolve(process.env.WATTPAD_DATA_DIR)
     : path.join(os.homedir(), '.wattpad');
   const userConfig = path.join(dataRoot, 'config', '.env.production');
-  parseEnvFile(projectConfig);
-  parseEnvFile(userConfig);
+  // Process variables win, then per-user settings override project defaults.
+  parseEnvFile(userConfig, protectedNames, loadedNames, true);
 }
 
 function enumValue<T extends string>(value: string | undefined, allowed: readonly T[], fallback: T): T {
@@ -77,6 +82,7 @@ export function loadEnv(): EnvConfig {
     WATTPAD_API_BASE_URL: apiBase.replace(/\/$/, ''),
     WATTPAD_AUTH_URL: process.env.WATTPAD_AUTH_URL || `${wattpadBase}/login`,
     WATTPAD_TIMEOUT_MS: positiveNumber(process.env.WATTPAD_TIMEOUT_MS, 10_000),
+    WATTPAD_AUTH_TIMEOUT_MS: positiveNumber(process.env.WATTPAD_AUTH_TIMEOUT_MS, 300_000),
     WATTPAD_USER_AGENT: process.env.WATTPAD_USER_AGENT || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
     WATTPAD_VAULT_SALT: process.env.WATTPAD_VAULT_SALT || 'wattpad-sovereign-salt',
     WATTPAD_BROWSER_EXECUTABLE_PATH: process.env.WATTPAD_BROWSER_EXECUTABLE_PATH,

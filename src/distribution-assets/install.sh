@@ -44,6 +44,7 @@ LOG_LEVEL=info
 WATTPAD_BASE_URL=https://www.wattpad.com
 WATTPAD_API_BASE_URL=https://www.wattpad.com/api/v3
 WATTPAD_AUTH_URL=https://www.wattpad.com/login
+WATTPAD_AUTH_TIMEOUT_MS=300000
 GITHUB_API_BASE_URL=https://api.github.com
 GITHUB_REPOSITORY=__GITHUB_REPOSITORY__
 RENDER_BASE_URL=__RENDER_BASE_URL__

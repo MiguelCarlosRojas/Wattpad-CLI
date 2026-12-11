@@ -1,4 +1,4 @@
-# Wattpad CLI v0.0.3
+# Wattpad CLI v0.0.4
 
 Terminal app for Wattpad search, account sign-in, library and inbox views, and local story and chapter manuscripts.
 
@@ -27,6 +27,10 @@ wattpad --help
 ```
 
 The interactive app includes Wattpad login and registration through a browser already installed on the computer, story search, inbox, library, local manuscript creation and chapter editing. Browser automation is loaded only when browser authentication is selected. Playwright Core does not download a browser.
+
+Browser sign-in opens an isolated visible Chrome, Edge or Brave window. After Wattpad confirms the signed-in account in its first-party page model, the CLI validates the real user ID and username, reads cookies from that temporary browser context, and stores the session encrypted. Wattpad does not currently provide a verified public OAuth callback for this CLI. The public profile API may not return all fields; in that case, the CLI keeps only the real account fields exposed by Wattpad's authenticated page. The page model is an internal web interface and may change when Wattpad updates its site. Manual session-token login remains unavailable because Wattpad has no verified public endpoint for validating arbitrary pasted tokens.
+
+On later launches, saved session data is retained if Wattpad cannot confirm it. The CLI labels the connection as offline/unverified instead of claiming it is connected. Local manuscripts remain available.
 
 Manuscripts and account data are stored under `%USERPROFILE%\.wattpad\` on Windows or `~/.wattpad/` on Unix-like systems. Updating replaces only the `app` directory and leaves account data, settings and manuscripts in place.
 
