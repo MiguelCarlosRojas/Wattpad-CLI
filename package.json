@@ -1,6 +1,6 @@
 {
   "name": "@wattpad/cli",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Wattpad CLI ligera para Bun: interfaz de terminal, cuenta Wattpad y manuscritos locales",
   "type": "module",
   "main": "src/index.ts",

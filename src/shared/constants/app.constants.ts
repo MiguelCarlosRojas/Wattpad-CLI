@@ -5,7 +5,7 @@ import { env } from '../config/env.config';
  */
 export const APP_CONSTANTS = {
   NAME: 'WATTPAD CLI',
-  VERSION: '0.0.2',
+  VERSION: '0.0.3',
   TAGLINE: 'Terminal de escritura',
   DESCRIPTION: 'Tu espacio para crear historias',
   DEFAULT_WIDTH: 80,

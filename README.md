@@ -1,4 +1,4 @@
-# Wattpad CLI v0.0.2
+# Wattpad CLI v0.0.3
 
 Terminal app for Wattpad search, account sign-in, library and inbox views, and local story and chapter manuscripts.
 

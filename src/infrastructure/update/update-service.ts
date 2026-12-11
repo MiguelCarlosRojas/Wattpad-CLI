@@ -43,6 +43,7 @@ export interface UpdateCheckResult {
 
 interface CachedCheck {
   checkedAt: string;
+  channel: 'stable' | 'beta';
   result: UpdateCheckResult;
 }
 
@@ -168,18 +169,22 @@ async function extractArchive(zipPath: string, targetDir: string, tempDir: strin
 }
 
 export class UpdateService {
-  public static async checkForUpdate(options: { force?: boolean; fetcher?: typeof fetch } = {}): Promise<UpdateCheckResult> {
+  public static async checkForUpdate(options: { force?: boolean; fetcher?: typeof fetch; cacheFilePath?: string } = {}): Promise<UpdateCheckResult> {
     const installedVersion = APP_CONSTANTS.VERSION;
     if (!env.UPDATE_CHECK_ENABLED) {
       return { success: true, enabled: false, updateAvailable: false, installedVersion };
     }
     const fetcher = options.fetcher || fetch;
-    const statePath = updateStatePath();
+    const statePath = options.cacheFilePath || updateStatePath();
     const state = FileManager.readJson<CachedCheck>(statePath);
     const now = Date.now();
     const interval = env.UPDATE_CHECK_INTERVAL_HOURS * 60 * 60 * 1000;
     const cachedAt = state?.checkedAt ? Date.parse(state.checkedAt) : Number.NaN;
-    if (!options.force && state && Number.isFinite(cachedAt) && now - cachedAt < interval) return state.result;
+    if (
+      !options.force && state && state.channel === env.UPDATE_CHANNEL &&
+      state.result?.installedVersion === installedVersion &&
+      Number.isFinite(cachedAt) && now - cachedAt < interval
+    ) return state.result;
 
     const url = `${env.GITHUB_API_BASE_URL}/repos/${env.GITHUB_REPOSITORY}/releases?per_page=100`;
     try {
@@ -199,7 +204,7 @@ export class UpdateService {
         checkedAt,
       };
       FileManager.ensureStructure();
-      FileManager.writeJson(statePath, { checkedAt, result } satisfies CachedCheck);
+      FileManager.writeJson(statePath, { checkedAt, channel: env.UPDATE_CHANNEL, result } satisfies CachedCheck);
       return result;
     } catch (error) {
       return {

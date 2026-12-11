@@ -6,6 +6,13 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ---
 
+## [0.0.3] — 2026-12-11
+
+### Corregido
+- Invalida la caché de actualizaciones cuando cambia la versión instalada o el canal, evitando volver a anunciar una Release ya instalada.
+
+---
+
 ## [0.0.2] — 2026-12-11
 
 ### Corregido
