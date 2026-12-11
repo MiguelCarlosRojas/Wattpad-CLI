@@ -3,20 +3,26 @@ import { LifecycleManager } from './lifecycle';
 import { APP_CONSTANTS } from '../../shared/constants/app.constants';
 import { HeaderComponent } from '../../platform/terminal/components/header';
 import { COLORS } from '../../shared/constants/colors.constants';
+import { runUpdateCommand } from '../../infrastructure/update/update-service';
 
 export async function bootstrap(): Promise<void> {
   const args = process.argv.slice(2);
 
   // Verificación de argumentos de línea de comandos simples
-  if (args.includes('--version') || args.includes('-v') || args.includes('version')) {
+  if (args.includes('--version') || args.includes('-v') || args.includes('version') || args.includes('/version')) {
     console.log(`\n  ${COLORS.BOLD}${COLORS.ORANGE}${APP_CONSTANTS.NAME}${COLORS.RESET}  [v${APP_CONSTANTS.VERSION}]`);
     console.log(`  ────────────────────────────────────────────────────────────────────────────`);
     console.log(`    ${APP_CONSTANTS.TAGLINE} — ${APP_CONSTANTS.DESCRIPTION}`);
     console.log(`    Versión:      v${APP_CONSTANTS.VERSION}`);
     console.log(`    Runtime:      Bun ${Bun.version}`);
     console.log(`    Plataforma:   ${process.platform} (${process.arch})`);
-    console.log(`    Repositorio:  https://github.com/MiguelCarlosRojas/Wattpad-CLI\n`);
+    console.log(`    Repositorio:  ${APP_CONSTANTS.REPOSITORY_URL}\n`);
     process.exit(0);
+  }
+
+  if (args[0]?.toLowerCase() === '/update' || args[0]?.toLowerCase() === '--update') {
+    await runUpdateCommand(args.slice(1));
+    return;
   }
 
   if (args.includes('--help') || args.includes('-h') || args.includes('help')) {

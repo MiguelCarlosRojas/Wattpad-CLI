@@ -24,6 +24,8 @@ import { SearchResultItem } from '../shared/types/search.types';
 import { InboxConversation } from '../shared/types/inbox.types';
 import { KeyPressEvent } from '../shared/types/navigation.types';
 import { COLORS } from '../shared/constants/colors.constants';
+import { UpdateService, UpdateCheckResult } from '../infrastructure/update/update-service';
+import { env } from '../shared/config/env.config';
 
 export class AppShell {
   private nav: NavigationManager;
@@ -32,6 +34,8 @@ export class AppShell {
   private paletteIndex: number = 0;
   private isRendering: boolean = false;
   private renderPending: boolean = false;
+  private updateNotice: UpdateCheckResult | null = null;
+  private showUpdateNotes = false;
 
   private paletteCommands = [
     { label: '1. Buscar novelas', action: () => this.openSearch() },
@@ -69,6 +73,13 @@ export class AppShell {
 
     KeyboardListener.start(this.handleKeyPress);
     this.handleViewTransition();
+    if (env.UPDATE_CHECK_ENABLED) {
+      void UpdateService.checkForUpdate().then((result) => {
+        if (!this.isRunning || !result.success || !result.updateAvailable) return;
+        this.updateNotice = result;
+        this.requestRender();
+      });
+    }
   }
 
   public shutdown(): void {
@@ -112,6 +123,17 @@ export class AppShell {
 
       let lines = activeView.render(width, height);
 
+      if (this.updateNotice?.updateAvailable) {
+        const release = this.updateNotice.release;
+        const notice = [
+          `  ${COLORS.WARNING}● Nueva versión disponible: v${this.updateNotice.latestVersion}${COLORS.RESET}  ${COLORS.TEXT_MUTED}[U detalles · wattpad /update para actualizar]${COLORS.RESET}`,
+        ];
+        if (this.showUpdateNotes && release?.body) {
+          notice.push(`  ${COLORS.TEXT_MUTED}${release.body.split(/\r?\n/).filter(Boolean).slice(0, 5).join(' · ').slice(0, Math.max(20, width - 4))}${COLORS.RESET}`);
+        }
+        lines.splice(Math.max(0, lines.length - 4), 0, ...notice);
+      }
+
       // Si la paleta Ctrl+P está abierta, superponer diálogo
       if (this.isPaletteOpen) {
         lines = this.renderCommandPalette(lines, width);
@@ -138,6 +160,12 @@ export class AppShell {
     if (event.ctrl && event.key.toLowerCase() === 'p') {
       this.isPaletteOpen = !this.isPaletteOpen;
       this.paletteIndex = 0;
+      this.requestRender();
+      return;
+    }
+
+    if (event.key.toLowerCase() === 'u' && this.updateNotice?.updateAvailable) {
+      this.showUpdateNotes = !this.showUpdateNotes;
       this.requestRender();
       return;
     }

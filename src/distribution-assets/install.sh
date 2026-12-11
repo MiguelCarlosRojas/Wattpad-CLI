@@ -4,7 +4,8 @@ set -euo pipefail
 minimum='1.2.0'
 version='__VERSION__'
 archive="wattpad-cli-v${version}.zip"
-release="https://github.com/MiguelCarlosRojas/Wattpad-CLI/releases/download/v${version}"
+repository='__GITHUB_REPOSITORY__'
+release="https://github.com/${repository}/releases/download/v${version}"
 
 version_ge() {
   local IFS=.
@@ -35,6 +36,22 @@ backup="$root/app-backup-$$"
 zipfile="$(mktemp "${TMPDIR:-/tmp}/wattpad-cli-XXXXXX.zip")"
 trap 'rm -f "$zipfile"; rm -rf "$stage"' EXIT
 mkdir -p "$root" "$HOME/.local/bin" "$root/auth" "$root/config" "$root/accounts" "$root/manuscripts" "$root/cache" "$root/logs"
+if [[ ! -f "$root/config/.env.production" ]]; then
+  cat > "$root/config/.env.production" <<'ENVFILE'
+NODE_ENV=production
+APP_ENV=production
+LOG_LEVEL=info
+WATTPAD_BASE_URL=https://www.wattpad.com
+WATTPAD_API_BASE_URL=https://www.wattpad.com/api/v3
+WATTPAD_AUTH_URL=https://www.wattpad.com/login
+GITHUB_API_BASE_URL=https://api.github.com
+GITHUB_REPOSITORY=__GITHUB_REPOSITORY__
+RENDER_BASE_URL=__RENDER_BASE_URL__
+UPDATE_CHECK_ENABLED=true
+UPDATE_CHANNEL=stable
+UPDATE_CHECK_INTERVAL_HOURS=12
+ENVFILE
+fi
 curl -fsSL "$release/$archive" -o "$zipfile"
 checksums="$(curl -fsSL "$release/SHA256SUMS.txt")"
 expected="$(printf '%s\n' "$checksums" | awk -v file="$archive" '$2 == file || $2 == "*"file {print $1}')"
@@ -47,7 +64,7 @@ if [[ -d "$app" ]]; then mv "$app" "$backup"; fi
 mv "$stage" "$app"
 cat > "$HOME/.local/bin/wattpad" <<'LAUNCHER'
 #!/usr/bin/env bash
-exec bun run "$HOME/.wattpad/app/src/index.ts" "$@"
+exec bun --no-env-file run "$HOME/.wattpad/app/src/index.ts" "$@"
 LAUNCHER
 chmod +x "$HOME/.local/bin/wattpad"
 "$HOME/.local/bin/wattpad" --version

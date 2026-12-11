@@ -1,6 +1,6 @@
 {
   "name": "@wattpad/cli",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Wattpad CLI ligera para Bun: interfaz de terminal, cuenta Wattpad y manuscritos locales",
   "type": "module",
   "main": "src/index.ts",
@@ -23,10 +23,10 @@
   "homepage": "https://github.com/MiguelCarlosRojas/Wattpad-CLI#readme",
   "scripts": {
     "build": "tsc --noEmit",
-    "start": "bun run src/index.ts",
-    "start:server": "bun run src/server.ts",
-    "server": "bun run src/server.ts",
-    "dev": "bun run src/index.ts",
+    "start": "bun --no-env-file run src/index.ts",
+    "start:server": "bun --no-env-file run src/server.ts",
+    "server": "bun --no-env-file run src/server.ts",
+    "dev": "bun --no-env-file run src/index.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

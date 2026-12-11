@@ -6,6 +6,17 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ---
 
+## [0.0.2] — 2026-12-11
+
+### Corregido
+- Eliminada la Release obsoleta v1.0.0 y su etiqueta, conservando intacta la Release v0.0.1.
+- Configuración de producción centralizada y cargada desde el directorio del usuario, sin incluir archivos `.env` en el paquete.
+- Añadida detección de Releases estables de GitHub, comparación SemVer, notificación no bloqueante y comando `/update` con verificación SHA-256, staging y rollback.
+- Corregida la instalación de Windows para usar el runtime Bun compartido y apartar el ejecutable antiguo sin borrarlo.
+- Render genera instaladores y manifiesto desde la versión del código desplegado.
+
+---
+
 ## [0.0.1] — 2026-12-11
 
 ### Cambios

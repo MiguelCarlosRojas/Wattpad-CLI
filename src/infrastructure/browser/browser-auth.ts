@@ -61,7 +61,7 @@ export class BrowserAuth {
       fs.mkdirSync(profileDir, { recursive: true });
     }
 
-    const targetUrl = mode === 'login' ? `${env.WATTPAD_BASE_URL}/login` : `${env.WATTPAD_BASE_URL}/register`;
+    const targetUrl = mode === 'login' ? env.WATTPAD_AUTH_URL : `${env.WATTPAD_BASE_URL}/register`;
 
     try {
       const context: BrowserContext = await chromium.launchPersistentContext(profileDir, {

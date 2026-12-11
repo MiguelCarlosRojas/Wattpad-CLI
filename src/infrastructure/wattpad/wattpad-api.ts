@@ -14,7 +14,7 @@ export class WattpadApiClient {
   public static async getPublishedStories(session: UserSession): Promise<StoryMetadata[] | null> {
     try {
       const fields = 'stories(id,title,description,cover,modifyDate,createDate,numParts,readCount,voteCount,commentCount,completed,user(name,username),categories,tags)';
-      const url = `${env.WATTPAD_API_BASE}/users/${encodeURIComponent(session.username)}/stories/published?limit=100&fields=${fields}`;
+      const url = `${env.WATTPAD_API_BASE_URL}/users/${encodeURIComponent(session.username)}/stories/published?limit=100&fields=${fields}`;
       const res = await fetch(url, { headers: this.getHeaders(session), signal: AbortSignal.timeout(env.WATTPAD_TIMEOUT_MS) });
       if (!res.ok) return null;
       const body = await res.json() as any;
@@ -63,7 +63,7 @@ export class WattpadApiClient {
    */
   public static async getProfile(username: string, session?: UserSession): Promise<WattpadUserProfile | null> {
     try {
-      const url = `${env.WATTPAD_API_BASE}/users/${encodeURIComponent(username)}?fields=id,username,name,description,avatar,numFollowers,numFollowing,numStoriesPublished,verified`;
+      const url = `${env.WATTPAD_API_BASE_URL}/users/${encodeURIComponent(username)}?fields=id,username,name,description,avatar,numFollowers,numFollowing,numStoriesPublished,verified`;
       const res = await fetch(url, {
         headers: this.getHeaders(session),
         signal: AbortSignal.timeout(env.WATTPAD_TIMEOUT_MS),
@@ -103,7 +103,7 @@ export class WattpadApiClient {
   public static async searchStories(filters: SearchFilters): Promise<SearchResultItem[]> {
     try {
       const query = encodeURIComponent(filters.query.trim());
-      let url = `${env.WATTPAD_API_BASE}/stories?query=${query}&limit=20&fields=stories(id,title,voteCount,readCount,commentCount,description,completed,cover,user(name,username,avatar),parts(id,title),tags,categories,lastPublishedPart,modifyDate)`;
+      let url = `${env.WATTPAD_API_BASE_URL}/stories?query=${query}&limit=20&fields=stories(id,title,voteCount,readCount,commentCount,description,completed,cover,user(name,username,avatar),parts(id,title),tags,categories,lastPublishedPart,modifyDate)`;
 
       if (filters.mature) {
         url += '&mature=1';
@@ -152,7 +152,7 @@ export class WattpadApiClient {
   public static async getLibrary(session: UserSession): Promise<LibraryItem[]> {
     if (!session || !session.token) return [];
     try {
-      const url = `${env.WATTPAD_API_BASE}/users/${session.userId}/library?limit=30&fields=stories(id,title,description,cover,user(name,username),parts(id,title),modifyDate,categories)`;
+      const url = `${env.WATTPAD_API_BASE_URL}/users/${session.userId}/library?limit=30&fields=stories(id,title,description,cover,user(name,username),parts(id,title),modifyDate,categories)`;
       const res = await fetch(url, {
         headers: this.getHeaders(session),
         signal: AbortSignal.timeout(env.WATTPAD_TIMEOUT_MS),
@@ -187,7 +187,7 @@ export class WattpadApiClient {
   public static async getInbox(session: UserSession): Promise<InboxConversation[]> {
     if (!session || !session.token) return [];
     try {
-      const url = `${env.WATTPAD_API_BASE}/inbox?limit=20`;
+      const url = `${env.WATTPAD_API_BASE_URL}/inbox?limit=20`;
       const res = await fetch(url, {
         headers: this.getHeaders(session),
         signal: AbortSignal.timeout(env.WATTPAD_TIMEOUT_MS),
@@ -219,7 +219,7 @@ export class WattpadApiClient {
   public static async getNotifications(session: UserSession): Promise<UserNotification[]> {
     if (!session || !session.token) return [];
     try {
-      const url = `${env.WATTPAD_API_BASE}/notifications?limit=20`;
+      const url = `${env.WATTPAD_API_BASE_URL}/notifications?limit=20`;
       const res = await fetch(url, {
         headers: this.getHeaders(session),
         signal: AbortSignal.timeout(env.WATTPAD_TIMEOUT_MS),
