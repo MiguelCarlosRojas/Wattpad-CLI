@@ -35,7 +35,7 @@ $Zip = Join-Path $env:TEMP $Archive
 New-Item -ItemType Directory -Force -Path $Root, $Bin, (Join-Path $Root 'auth'), (Join-Path $Root 'config'), (Join-Path $Root 'accounts'), (Join-Path $Root 'manuscripts'), (Join-Path $Root 'cache'), (Join-Path $Root 'logs') | Out-Null
 try {
   Invoke-WebRequest -UseBasicParsing "$Release/$Archive" -OutFile $Zip
-  $Checksums = (Invoke-WebRequest -UseBasicParsing "$Release/SHA256SUMS.txt").Content
+  $Checksums = Invoke-RestMethod -Uri "$Release/SHA256SUMS.txt"
   $EscapedArchive = [regex]::Escape($Archive)
   $Match = [regex]::Match($Checksums, "(?m)^([a-fA-F0-9]{64})\s+\*?$EscapedArchive$")
   if (-not $Match.Success) { throw 'No se encontró el SHA-256 del paquete en SHA256SUMS.txt.' }
