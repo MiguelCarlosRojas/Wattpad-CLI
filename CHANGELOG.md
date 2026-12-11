@@ -6,6 +6,18 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ---
 
+## [0.0.1] — 2026-12-11
+
+### Cambios
+- Distribución ligera como paquete TypeScript ejecutado con Bun compartido, con ZIP y verificación SHA-256.
+- Instaladores para Windows y Unix comprueban Bun y piden consentimiento antes de instalarlo.
+- Eliminadas dependencias sin importaciones activas; Playwright Core se carga solo al solicitar login por navegador y no instala navegadores.
+- Guardado automático del editor basado en debounce y limitado a cambios pendientes.
+- El servidor de Render queda limitado a salud, manifiesto, instaladores y redirección al paquete.
+- Versión del CLI actualizada a `0.0.1`.
+
+---
+
 ## [1.0.0] — 2026-11-21
 
 ### 🚀 Primera Versión Oficial — Nueva Etapa de Wattpad CLI

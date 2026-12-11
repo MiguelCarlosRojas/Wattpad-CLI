@@ -5,6 +5,7 @@ import os from 'os';
 import { UserSession } from '../../shared/types/auth.types';
 import { FileManager } from '../filesystem/file-manager';
 import { env } from '../../shared/config/env.config';
+import { WattpadApiClient } from '../wattpad/wattpad-api';
 
 /**
  * Servicio de autenticación asistida mediante navegador oficial
@@ -85,7 +86,6 @@ export class BrowserAuth {
         // Verificar cookies de sesión de Wattpad
         const cookies = await context.cookies(['https://www.wattpad.com']);
         const tokenCookie = cookies.find((c) => c.name === 'token' || c.name === 'wp_token');
-        const userCookie = cookies.find((c) => c.name === 'wp_username' || c.name === 'username');
 
         // Comprobar si en el localStorage o la ventana hay información del usuario
         let userData: any = null;
@@ -100,29 +100,31 @@ export class BrowserAuth {
                 avatar: w.wattpad.user.avatar,
               };
             }
-            return null;
+            const href = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="/user/"]'))
+              .map((a) => a.href).find((url) => /\/user\/[^/?#]+/.test(url));
+            const username = href?.match(/\/user\/([^/?#]+)/)?.[1];
+            return username ? { username: decodeURIComponent(username) } : null;
           });
         } catch {}
 
-        if (tokenCookie || userData) {
+        if (userData?.username && tokenCookie) {
           const cookieMap: Record<string, string> = {};
           cookies.forEach((c) => {
             cookieMap[c.name] = c.value;
           });
 
-          const username = userData?.username || userCookie?.value || 'wattpad_user';
-          const userId = String(userData?.id || 'wp_' + Math.random().toString(36).substring(2, 8));
-          const displayName = userData?.name || username;
+          const username = String(userData.username);
+          const profile = await WattpadApiClient.getProfile(username, {
+            userId: '', username, displayName: username, token: tokenCookie?.value || '',
+            cookies: cookieMap, createdAt: new Date().toISOString(), verified: false,
+          });
+          if (!profile || (userData.id && String(userData.id) !== profile.id)) continue;
 
           session = {
-            userId,
-            username,
-            displayName,
-            avatarUrl: userData?.avatar,
-            token: tokenCookie?.value || cookieMap['wp_token'] || 'session_token',
-            cookies: cookieMap,
-            createdAt: new Date().toISOString(),
-            verified: true,
+            userId: profile.id, username: profile.username, displayName: profile.displayName,
+            avatarUrl: profile.avatarUrl, token: tokenCookie?.value, cookies: cookieMap,
+            createdAt: new Date().toISOString(), lastVerifiedAt: new Date().toISOString(),
+            profile, verified: true,
           };
           break;
         }

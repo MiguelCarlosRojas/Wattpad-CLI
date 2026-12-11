@@ -1,14 +1,36 @@
 import { SearchFilters, SearchResultItem } from '../../shared/types/search.types';
-import { UserSession } from '../../shared/types/auth.types';
+import { UserSession, WattpadUserProfile } from '../../shared/types/auth.types';
 import { LibraryItem } from '../../shared/types/library.types';
 import { InboxConversation, UserNotification } from '../../shared/types/inbox.types';
 import { env } from '../../shared/config/env.config';
+import { StoryMetadata } from '../../shared/types/story.types';
 
 /**
  * Cliente HTTP para consultar APIs oficiales de Wattpad
  */
 export class WattpadApiClient {
   private static userAgent = env.WATTPAD_USER_AGENT;
+
+  public static async getPublishedStories(session: UserSession): Promise<StoryMetadata[] | null> {
+    try {
+      const fields = 'stories(id,title,description,cover,modifyDate,createDate,numParts,readCount,voteCount,commentCount,completed,user(name,username),categories,tags)';
+      const url = `${env.WATTPAD_API_BASE}/users/${encodeURIComponent(session.username)}/stories/published?limit=100&fields=${fields}`;
+      const res = await fetch(url, { headers: this.getHeaders(session), signal: AbortSignal.timeout(env.WATTPAD_TIMEOUT_MS) });
+      if (!res.ok) return null;
+      const body = await res.json() as any;
+      if (!Array.isArray(body.stories)) return null;
+      return body.stories.map((s: any): StoryMetadata => ({
+        id: String(s.id), wattpadId: String(s.id), title: s.title || 'Sin título', description: s.description || '',
+        language: 'es', genre: Array.isArray(s.categories) && s.categories.length ? String(s.categories[0]) : 'General',
+        tags: Array.isArray(s.tags) ? s.tags : [], coverUrl: s.cover, status: 'published',
+        wattpadUrl: `${env.WATTPAD_BASE_URL}/story/${s.id}`, authorUsername: s.user?.username || session.username,
+        authorDisplayName: s.user?.name || session.displayName, totalChapters: Number(s.numParts || 0), totalWords: 0,
+        reads: Number(s.readCount || 0), votes: Number(s.voteCount || 0), comments: Number(s.commentCount || 0),
+        createdAt: s.createDate || new Date().toISOString(), updatedAt: s.modifyDate || new Date().toISOString(),
+        syncedAt: new Date().toISOString(), localOnly: false,
+      }));
+    } catch { return null; }
+  }
 
   /**
    * Construye las cabeceras estándar para peticiones a Wattpad
@@ -39,25 +61,40 @@ export class WattpadApiClient {
   /**
    * Valida si una sesión es legítima y activa en Wattpad
    */
-  public static async verifySession(session: UserSession): Promise<boolean> {
+  public static async getProfile(username: string, session?: UserSession): Promise<WattpadUserProfile | null> {
     try {
-      const url = `${env.WATTPAD_API_BASE}/users/me`;
+      const url = `${env.WATTPAD_API_BASE}/users/${encodeURIComponent(username)}?fields=id,username,name,description,avatar,numFollowers,numFollowing,numStoriesPublished,verified`;
       const res = await fetch(url, {
         headers: this.getHeaders(session),
         signal: AbortSignal.timeout(env.WATTPAD_TIMEOUT_MS),
       });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data && (data.username || data.name)) {
-          return true;
-        }
-      }
-      return false;
+      if (!res.ok) return null;
+      const data = await res.json() as any;
+      const actualUsername = typeof data.username === 'string' ? data.username : '';
+      const id = data.id;
+      if (!actualUsername || id === undefined || id === null || String(id).length === 0) return null;
+      if (actualUsername.toLowerCase() !== username.toLowerCase()) return null;
+      return {
+        id: String(id), username: actualUsername,
+        displayName: data.name || actualUsername,
+        avatarUrl: data.avatar || undefined, description: data.description || undefined,
+        followers: Number.isFinite(data.numFollowers) ? data.numFollowers : undefined,
+        following: Number.isFinite(data.numFollowing) ? data.numFollowing : undefined,
+        publishedStories: Number.isFinite(data.numStoriesPublished) ? data.numStoriesPublished : undefined,
+        profileUrl: `${env.WATTPAD_BASE_URL}/user/${encodeURIComponent(actualUsername)}`,
+        verified: typeof data.verified === 'boolean' ? data.verified : undefined,
+        fetchedAt: new Date().toISOString(),
+      };
     } catch {
-      // Si no hay red, no invalidamos localmente pero marcamos que no se pudo verificar en vivo
-      return true;
+      return null;
     }
+  }
+
+  public static async verifySession(session: UserSession): Promise<boolean> {
+    // No se usa el endpoint público del perfil para validar credenciales:
+    // responde igual aunque el token no pertenezca a la cuenta indicada.
+    void session;
+    return false;
   }
 
   /**

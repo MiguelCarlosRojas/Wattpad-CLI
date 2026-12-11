@@ -22,7 +22,7 @@ export class MyStoriesView implements ViewInterface {
   }
 
   public async init(): Promise<void> {
-    this.stories = StoryService.getMyStories();
+    this.stories = await StoryService.getMyStories();
     this.selectedIndex = 0;
   }
 

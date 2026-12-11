@@ -1,5 +1,4 @@
 import { UserSession } from '../shared/types/auth.types';
-import { BrowserAuth } from '../infrastructure/browser/browser-auth';
 import { SessionManager } from './session/session-manager';
 import { WattpadApiClient } from '../infrastructure/wattpad/wattpad-api';
 
@@ -9,8 +8,9 @@ export class AuthService {
    */
   public static async loginWithBrowser(): Promise<{ success: boolean; message: string; session?: UserSession }> {
     try {
+      const { BrowserAuth } = await import('../infrastructure/browser/browser-auth');
       const session = await BrowserAuth.launchAuthFlow('login');
-      if (session && session.token) {
+      if (session && session.verified && session.userId && session.username) {
         SessionManager.setSession(session);
         return {
           success: true,
@@ -41,29 +41,13 @@ export class AuthService {
       return { success: false, message: 'El token de sesión no puede estar vacío.' };
     }
 
-    const session: UserSession = {
-      userId: `wp_${cleanUser}`,
-      username: cleanUser || 'wattpad_user',
-      displayName: cleanUser || 'Usuario',
-      token: cleanToken,
-      createdAt: new Date().toISOString(),
-      verified: true,
-    };
-
-    const isValid = await WattpadApiClient.verifySession(session);
-    if (!isValid) {
-      return {
-        success: false,
-        message: 'El token de sesión no pudo ser validado con Wattpad.',
-      };
-    }
-
-    SessionManager.setSession(session);
-    return {
-      success: true,
-      message: `Sesión verificada como @${session.username}`,
-      session,
-    };
+    if (!cleanUser) return { success: false, message: 'Introduce el usuario asociado al token.' };
+    const profile = await WattpadApiClient.getProfile(cleanUser, {
+      userId: '', username: cleanUser, displayName: cleanUser, token: cleanToken,
+      createdAt: new Date().toISOString(), verified: false,
+    });
+    if (!profile) return { success: false, message: 'Wattpad no devolvió un perfil verificable; no se guardó la sesión.' };
+    return { success: false, message: 'El perfil público no demuestra que el token pertenezca a esa cuenta. Wattpad no ofrece aquí un endpoint de identidad autenticada verificado; usa el inicio mediante navegador.' };
   }
 
   /**
@@ -71,8 +55,9 @@ export class AuthService {
    */
   public static async registerWithBrowser(): Promise<{ success: boolean; message: string; session?: UserSession }> {
     try {
+      const { BrowserAuth } = await import('../infrastructure/browser/browser-auth');
       const session = await BrowserAuth.launchAuthFlow('register');
-      if (session && session.token) {
+      if (session && session.verified && session.userId && session.username) {
         SessionManager.setSession(session);
         return {
           success: true,

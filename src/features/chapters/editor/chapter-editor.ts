@@ -18,7 +18,7 @@ export class ChapterEditor implements ViewInterface {
   private cursorCol = 0;
   private isPreview = false;
   private isSaved = true;
-  private autoSaveTimer: any = null;
+  private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
   private onExit: () => void;
 
@@ -34,22 +34,32 @@ export class ChapterEditor implements ViewInterface {
       this.lines = [''];
     }
 
-    // Iniciar temporizador de guardado automático
-    const autosaveMs = (env.WATTPAD_AUTOSAVE_INTERVAL || 20) * 1000;
-    this.autoSaveTimer = setInterval(() => {
-      if (!this.isSaved) {
-        this.saveCurrent();
-      }
-    }, autosaveMs);
-    if (this.autoSaveTimer?.unref) {
-      this.autoSaveTimer.unref();
-    }
+  }
+
+  private scheduleAutosave(): void {
+    if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
+    this.autoSaveTimer = setTimeout(() => {
+      this.autoSaveTimer = null;
+      if (!this.isSaved) this.saveCurrent();
+    }, env.WATTPAD_AUTOSAVE_INTERVAL * 1000);
+    this.autoSaveTimer.unref?.();
+  }
+
+  private clearAutosave(): void {
+    if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
+    this.autoSaveTimer = null;
   }
 
   private saveCurrent(): void {
+    this.clearAutosave();
     const content = this.lines.join('\n');
     ChapterService.saveChapter(this.storyTitle, this.chapter, content);
     this.isSaved = true;
+  }
+
+  public onLeave(): void {
+    if (!this.isSaved) this.saveCurrent();
+    this.clearAutosave();
   }
 
   public render(width: number, height: number): string[] {
@@ -122,7 +132,6 @@ export class ChapterEditor implements ViewInterface {
     // Escape: Guardar y salir
     if (event.key === 'escape') {
       this.saveCurrent();
-      if (this.autoSaveTimer) clearInterval(this.autoSaveTimer);
       this.onExit();
       return;
     }
@@ -188,6 +197,7 @@ export class ChapterEditor implements ViewInterface {
       this.cursorRow++;
       this.cursorCol = 0;
       this.isSaved = false;
+      this.scheduleAutosave();
       return;
     }
 
@@ -198,6 +208,7 @@ export class ChapterEditor implements ViewInterface {
         this.lines[this.cursorRow] = curLine.slice(0, this.cursorCol - 1) + curLine.slice(this.cursorCol);
         this.cursorCol--;
         this.isSaved = false;
+        this.scheduleAutosave();
       } else if (this.cursorRow > 0) {
         const prevLine = this.lines[this.cursorRow - 1];
         const newCol = prevLine.length;
@@ -206,6 +217,7 @@ export class ChapterEditor implements ViewInterface {
         this.cursorRow--;
         this.cursorCol = newCol;
         this.isSaved = false;
+        this.scheduleAutosave();
       }
       return;
     }
@@ -216,6 +228,7 @@ export class ChapterEditor implements ViewInterface {
       this.lines[this.cursorRow] = curLine.slice(0, this.cursorCol) + event.key + curLine.slice(this.cursorCol);
       this.cursorCol++;
       this.isSaved = false;
+      this.scheduleAutosave();
     }
   }
 }

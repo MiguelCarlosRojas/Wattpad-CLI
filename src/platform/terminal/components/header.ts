@@ -1,11 +1,13 @@
 import { COLORS } from '../../../shared/constants/colors.constants';
 import { ASCII_LOGO, APP_CONSTANTS } from '../../../shared/constants/app.constants';
 import { divider } from '../../../shared/utils/ansi';
+import { SessionManager } from '../../../auth/session/session-manager';
 
 export interface HeaderOptions {
   subtitle1?: string;
   subtitle2?: string;
   connectedUser?: string | null;
+  connectionStatus?: string;
   workingDir?: string;
   width?: number;
 }
@@ -19,7 +21,9 @@ export class HeaderComponent {
     let line2Sub = options.subtitle2;
 
     if (options.connectedUser) {
-      line1Sub = `${COLORS.SUCCESS}●${COLORS.RESET} ${COLORS.TEXT_MAIN}@${options.connectedUser}${COLORS.RESET} ${COLORS.TEXT_MUTED}· Conectado${COLORS.RESET}`;
+      const status = options.connectionStatus || ({ connected: 'Conectado', offline: 'Sin conexión', expired: 'Sesión expirada', verifying: 'Verificando', unauthenticated: 'Sin autenticar' }[SessionManager.getStatus()]);
+      const statusColor = status === 'Conectado' ? COLORS.SUCCESS : COLORS.WARNING;
+      line1Sub = `${statusColor}●${COLORS.RESET} ${COLORS.TEXT_MAIN}@${options.connectedUser}${COLORS.RESET} ${COLORS.TEXT_MUTED}· ${statusColor}${status}${COLORS.RESET}`;
       line2Sub = `${COLORS.TEXT_MUTED}${options.workingDir || '~/Documents/Wattpad'}${COLORS.RESET}`;
     } else if (!line1Sub) {
       line1Sub = `${COLORS.TEXT_MUTED}${APP_CONSTANTS.TAGLINE}${COLORS.RESET}`;

@@ -3,14 +3,28 @@ import path from 'path';
 import { StoryMetadata } from '../../shared/types/story.types';
 import { LocalStore } from '../../infrastructure/persistence/local-store';
 import { FileManager } from '../../infrastructure/filesystem/file-manager';
+import { SessionManager } from '../../auth/session/session-manager';
+import { WattpadApiClient } from '../../infrastructure/wattpad/wattpad-api';
 
 export class StoryService {
-  public static getMyStories(): StoryMetadata[] {
-    return LocalStore.loadMyStories();
+  public static async getMyStories(): Promise<StoryMetadata[]> {
+    const local = LocalStore.loadMyStories();
+    const session = SessionManager.getSession();
+    if (!session) return local;
+    const remote = await WattpadApiClient.getPublishedStories(session);
+    if (!remote) return local;
+    const localByWattpadId = new Map(local.filter((s) => s.wattpadId).map((s) => [s.wattpadId!, s]));
+    const merged = remote.map((story) => {
+      const manuscript = localByWattpadId.get(story.wattpadId!);
+      return manuscript ? { ...story, ...manuscript, id: story.id, wattpadId: story.wattpadId, status: manuscript.status === 'modified' ? 'modified' as const : 'published' as const } : story;
+    });
+    const remoteIds = new Set(remote.map((story) => story.wattpadId));
+    merged.push(...local.filter((story) => !story.wattpadId || !remoteIds.has(story.wattpadId)));
+    return merged;
   }
 
   public static getStory(storyIdOrTitle: string): StoryMetadata | null {
-    const list = this.getMyStories();
+    const list = LocalStore.loadMyStories();
     return list.find((s) => s.id === storyIdOrTitle || s.title === storyIdOrTitle) || null;
   }
 

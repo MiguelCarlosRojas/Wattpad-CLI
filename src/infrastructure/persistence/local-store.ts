@@ -33,7 +33,9 @@ export class LocalStore {
     const sessionFile = path.join(FileManager.getAuthDir(), 'session.json');
     const safeData = {
       ...session,
-      token: CryptoVault.encrypt(session.token),
+      token: session.token ? CryptoVault.encrypt(session.token) : undefined,
+      cookies: undefined,
+      encryptedCookies: session.cookies ? CryptoVault.encrypt(JSON.stringify(session.cookies)) : undefined,
     };
     FileManager.writeJson(sessionFile, safeData);
   }
@@ -45,13 +47,19 @@ export class LocalStore {
     FileManager.ensureStructure();
     const sessionFile = path.join(FileManager.getAuthDir(), 'session.json');
     const data = FileManager.readJson<UserSession>(sessionFile);
-    if (!data || !data.token) return null;
+    if (!data || (!data.token && !(data as any).encryptedCookies)) return null;
 
     try {
-      const decryptedToken = CryptoVault.decrypt(data.token);
+      const decryptedToken = data.token ? CryptoVault.decrypt(data.token) : undefined;
+      const encryptedCookies = (data as any).encryptedCookies;
+      let cookies = data.cookies;
+      if (encryptedCookies) {
+        try { cookies = JSON.parse(CryptoVault.decrypt(encryptedCookies)); } catch { cookies = undefined; }
+      }
       return {
         ...data,
         token: decryptedToken || data.token,
+        cookies,
       };
     } catch {
       return data;
