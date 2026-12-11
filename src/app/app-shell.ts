@@ -9,19 +9,23 @@ import { RegisterView } from '../auth/register/register-view';
 import { MainMenuView } from './main-menu-view';
 import { SearchView } from '../features/search/views/search-view';
 import { StoryDetailView } from '../features/search/views/story-detail-view';
+import { StoryReaderView } from '../features/search/views/story-reader-view';
 import { InboxView } from '../features/inbox/views/inbox-view';
-import { ConversationView } from '../features/inbox/views/conversation-view';
+import { NotificationsView } from '../features/inbox/views/notifications-view';
+import { ProfileView } from '../features/account/views/profile-view';
+import { SettingsView } from '../features/settings/views/settings-view';
+import { UpdatesView } from '../features/updates/views/updates-view';
 import { LibraryView } from '../features/library/views/library-view';
 import { CreateStoryWizard } from '../features/create-story/views/create-story-wizard';
 import { MyStoriesView } from '../features/my-stories/views/my-stories-view';
 import { StoryManageView } from '../features/my-stories/views/story-manage-view';
+import { StoryService } from '../features/my-stories/story-service';
 import { ChapterListView } from '../features/chapters/views/chapter-list-view';
 import { ChapterEditor } from '../features/chapters/editor/chapter-editor';
 import { ChapterService } from '../features/chapters/chapter-service';
 import { StoryMetadata } from '../shared/types/story.types';
 import { ChapterMetadata } from '../shared/types/chapter.types';
 import { SearchResultItem } from '../shared/types/search.types';
-import { InboxConversation } from '../shared/types/inbox.types';
 import { KeyPressEvent } from '../shared/types/navigation.types';
 import { COLORS } from '../shared/constants/colors.constants';
 import { UpdateService, UpdateCheckResult } from '../infrastructure/update/update-service';
@@ -39,10 +43,14 @@ export class AppShell {
 
   private paletteCommands = [
     { label: '1. Buscar novelas', action: () => this.openSearch() },
-    { label: '2. Buzón', action: () => this.openInbox() },
-    { label: '3. Biblioteca', action: () => this.openLibrary() },
-    { label: '4. Crear historia', action: () => this.openCreateStory() },
+    { label: '2. Comentarios y actividad', action: () => this.openInbox() },
+    { label: '3. Notificaciones', action: () => this.openNotifications() },
+    { label: '4. Biblioteca', action: () => this.openLibrary() },
     { label: '5. Mis historias', action: () => this.openMyStories() },
+    { label: '6. Crear historia', action: () => this.openCreateStory() },
+    { label: '7. Mi perfil', action: () => this.openProfile() },
+    { label: '8. Configuración', action: () => this.openSettings() },
+    { label: '9. Actualizaciones', action: () => this.openUpdates() },
     { label: 'Cerrar sesión', action: () => this.logout() },
     { label: 'Salir de Wattpad CLI', action: () => this.shutdown() },
   ];
@@ -259,16 +267,25 @@ export class AppShell {
     return new MainMenuView((screen) => {
       if (screen === 'search') this.openSearch();
       else if (screen === 'inbox') this.openInbox();
+      else if (screen === 'notifications') this.openNotifications();
       else if (screen === 'library') this.openLibrary();
       else if (screen === 'create-story') this.openCreateStory();
       else if (screen === 'my-stories') this.openMyStories();
+      else if (screen === 'profile') this.openProfile();
+      else if (screen === 'settings') this.openSettings();
+      else if (screen === 'updates') this.openUpdates();
+      else if (screen === 'logout') this.logout();
     });
   }
 
   public openSearch(): void {
     const view = new SearchView(
       (story: SearchResultItem) => {
-        this.nav.pushView(new StoryDetailView(story, () => this.nav.popView()));
+        this.nav.pushView(new StoryDetailView(
+          story,
+          () => this.nav.pushView(new StoryReaderView(story.id, story.title, () => this.nav.popView())),
+          () => this.nav.popView(),
+        ));
       },
       () => this.nav.popView()
     );
@@ -276,13 +293,24 @@ export class AppShell {
   }
 
   public openInbox(): void {
-    const view = new InboxView(
-      (conv: InboxConversation) => {
-        this.nav.pushView(new ConversationView(conv, () => this.nav.popView()));
-      },
-      () => this.nav.popView()
-    );
+    const view = new InboxView(() => this.nav.popView());
     this.nav.pushView(view);
+  }
+
+  public openNotifications(): void {
+    this.nav.pushView(new NotificationsView(() => this.nav.popView()));
+  }
+
+  public openProfile(): void {
+    this.nav.pushView(new ProfileView(() => this.nav.popView()));
+  }
+
+  public openSettings(): void {
+    this.nav.pushView(new SettingsView(() => this.nav.popView()));
+  }
+
+  public openUpdates(): void {
+    this.nav.pushView(new UpdatesView(() => this.nav.popView()));
   }
 
   public openLibrary(): void {
@@ -316,12 +344,17 @@ export class AppShell {
       story,
       (st: StoryMetadata) => this.openChapters(st),
       (st: StoryMetadata) => this.writeNewChapter(st),
+      (st: StoryMetadata) => {
+        if (!st.wattpadId) return;
+        this.nav.pushView(new StoryReaderView(st.wattpadId, st.title, () => this.nav.popView()));
+      },
       () => this.nav.popView()
     );
     this.nav.pushView(view);
   }
 
   public openChapters(story: StoryMetadata): void {
+    this.ensureLocalManuscript(story);
     const view = new ChapterListView(
       story,
       (st, chapter) => this.editChapter(st, chapter),
@@ -338,9 +371,20 @@ export class AppShell {
   }
 
   public writeNewChapter(story: StoryMetadata): void {
+    this.ensureLocalManuscript(story);
     const newChap = ChapterService.createNewChapter(story.title || story.id, `Capítulo ${story.totalChapters + 1}`);
     story.totalChapters++;
     this.editChapter(story, newChap);
+  }
+
+  /** Asocia una obra remota con un manuscrito local la primera vez que se edita. */
+  private ensureLocalManuscript(story: StoryMetadata): void {
+    if (StoryService.getStory(story.id) || StoryService.getStory(story.title)) return;
+    StoryService.updateStory({
+      ...story,
+      status: story.wattpadId ? 'modified' : 'local',
+      localOnly: !story.wattpadId,
+    });
   }
 
   public logout(): void {

@@ -46,3 +46,35 @@ export interface StorySummary {
   hasLocalChanges: boolean;
   updatedAt: string;
 }
+
+export interface WattpadStoryPart {
+  id: string;
+  title: string;
+  url?: string;
+  modifiedAt?: string;
+  createdAt?: string;
+  wordCount?: number;
+  reads?: number;
+  votes?: number;
+  comments?: number;
+  draft?: boolean;
+}
+
+export interface WattpadStoryDetails {
+  id: string;
+  title: string;
+  description: string;
+  coverUrl?: string;
+  authorUsername: string;
+  authorDisplayName: string;
+  categories: string[];
+  tags: string[];
+  language?: string;
+  completed?: boolean;
+  mature?: boolean;
+  reads?: number;
+  votes?: number;
+  comments?: number;
+  parts: WattpadStoryPart[];
+  wattpadUrl: string;
+}

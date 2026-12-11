@@ -2,28 +2,17 @@ import { LibraryItem } from '../../shared/types/library.types';
 import { LocalStore } from '../../infrastructure/persistence/local-store';
 import { SessionManager } from '../../auth/session/session-manager';
 import { WattpadApiClient } from '../../infrastructure/wattpad/wattpad-api';
+import { ApiResult } from '../../shared/types/api-result.types';
 
 export class LibraryService {
-  public static async getLibrary(): Promise<LibraryItem[]> {
-    const local = LocalStore.loadLibrary();
+  public static async getLibrary(offset = 0): Promise<ApiResult<LibraryItem[]>> {
     const session = SessionManager.getSession();
-
-    if (session && (session.token || session.cookies)) {
-      try {
-        const remote = await WattpadApiClient.getLibrary(session);
-        if (remote.length > 0) {
-          // Fusionar elementos remotos sin duplicar
-          const map = new Map<string, LibraryItem>();
-          local.forEach((item) => map.set(item.storyId, item));
-          remote.forEach((item) => map.set(item.storyId, item));
-          const merged = Array.from(map.values());
-          LocalStore.saveLibrary(merged);
-          return merged;
-        }
-      } catch {}
-    }
-
-    return local;
+    if (!session) return { success: false, kind: 'unauthenticated', error: 'Inicia sesión para consultar la biblioteca de Wattpad.' };
+    const result = await WattpadApiClient.getLibraryResult(session, offset);
+    // La caché local se conserva solo como referencia; nunca sustituye a la
+    // respuesta remota en esta vista.
+    if (result.success && offset === 0) LocalStore.saveLibrary(result.data);
+    return result;
   }
 
   public static removeFromLibrary(storyId: string): void {

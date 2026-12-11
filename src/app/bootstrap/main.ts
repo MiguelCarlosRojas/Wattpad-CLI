@@ -4,6 +4,7 @@ import { APP_CONSTANTS } from '../../shared/constants/app.constants';
 import { HeaderComponent } from '../../platform/terminal/components/header';
 import { COLORS } from '../../shared/constants/colors.constants';
 import { runUpdateCommand } from '../../infrastructure/update/update-service';
+import { runDoctor } from '../../infrastructure/diagnostics/doctor';
 
 export async function bootstrap(): Promise<void> {
   const args = process.argv.slice(2);
@@ -25,17 +26,31 @@ export async function bootstrap(): Promise<void> {
     return;
   }
 
+  if (args[0]?.toLowerCase() === 'doctor') {
+    await runDoctor();
+    return;
+  }
+
   if (args.includes('--help') || args.includes('-h') || args.includes('help')) {
     const lines = HeaderComponent.render({ width: 80 });
     console.log(lines.join('\n'));
     console.log(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Flujo Principal de Wattpad CLI:${COLORS.RESET}`);
     console.log(`    1. Pantalla inicial de bienvenida (Iniciar sesión / Crear cuenta)`);
     console.log(`    2. Menú principal interactivo:`);
-    console.log(`       1. Buscar novelas (Búsqueda en Wattpad, filtros con 4 flechas)`);
-    console.log(`       2. Buzón (Conversaciones, mensajes y notificaciones)`);
-    console.log(`       3. Biblioteca (Novelas guardadas)`);
-    console.log(`       4. Crear historia (Asistente paso a paso)`);
-    console.log(`       5. Mis historias (Borradores, capítulos, editor interactivo y publicación)`);
+    console.log(`       1. Buscar novelas (búsqueda y paginación en Wattpad)`);
+    console.log(`       2. Comentarios y actividad (recuentos públicos y enlaces oficiales)`);
+    console.log(`       3. Notificaciones (se consultan en Wattpad; no se leen desde la CLI)`);
+    console.log(`       4. Biblioteca (novelas guardadas en Wattpad)`);
+    console.log(`       5. Mis historias (publicaciones remotas y manuscritos locales)`);
+    console.log(`       6. Crear historia (manuscrito local sin conexión)`);
+    console.log(`       7. Mi perfil (datos reales de la cuenta)`);
+    console.log(`       8. Configuración (preferencias locales)`);
+    console.log(`       9. Actualizaciones (GitHub Releases)`);
+    console.log(`      10. Cerrar sesión`);
+    console.log('');
+    console.log(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Comandos:${COLORS.RESET}`);
+    console.log(`    wattpad doctor   : Diagnóstico con estados OK/PARTIAL/UNAVAILABLE/UNSUPPORTED/NOT_CHECKED`);
+    console.log(`    wattpad /update  : Comprobar e instalar actualizaciones verificadas`);
     console.log('');
     console.log(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Navegación universal:${COLORS.RESET}`);
     console.log(`    ↑ / ↓   : Moverse entre elementos`);

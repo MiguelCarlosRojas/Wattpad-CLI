@@ -6,6 +6,7 @@ import { FooterComponent } from '../../../platform/terminal/components/footer';
 import { SessionManager } from '../../../auth/session/session-manager';
 import { COLORS } from '../../../shared/constants/colors.constants';
 import { formatDate } from '../../../shared/utils/string-utils';
+import { DataState, dataStateLine } from '../../../shared/constants/data-state.constants';
 
 export class LibraryView implements ViewInterface {
   public id = 'library' as const;
@@ -15,6 +16,10 @@ export class LibraryView implements ViewInterface {
   private filterSort: 'recent' | 'alpha' = 'recent';
   private isSearching = false;
   private statusMessage = '';
+  private state: DataState = 'fresh';
+  private loading = false;
+  private offset = 0;
+  private hasMore = false;
 
   private onBack: () => void;
 
@@ -23,8 +28,39 @@ export class LibraryView implements ViewInterface {
   }
 
   public async init(): Promise<void> {
-    this.items = await LibraryService.getLibrary();
-    this.selectedIndex = 0;
+    await this.load(0, false);
+  }
+
+  private async load(offset: number, append: boolean): Promise<void> {
+    this.loading = true;
+    this.statusMessage = offset === 0 ? 'Consultando la biblioteca en Wattpad...' : `Cargando desde el desplazamiento ${offset}...`;
+    const result = await LibraryService.getLibrary(offset);
+    this.loading = false;
+    if (result.success) {
+      if (append) {
+        const seen = new Set(this.items.map((item) => item.storyId));
+        for (const item of result.data) {
+          if (!seen.has(item.storyId)) {
+            this.items.push(item);
+            seen.add(item.storyId);
+          }
+        }
+      } else {
+        this.items = result.data;
+      }
+      this.offset = offset;
+      this.hasMore = Boolean(result.pagination?.hasMore);
+      this.state = this.items.length ? 'fresh' : 'empty';
+      this.statusMessage = this.items.length
+        ? `Biblioteca actualizada desde Wattpad · ${new Date(result.fetchedAt).toLocaleTimeString()}${result.pagination?.total === undefined ? '' : ` · ${result.pagination.total} historias`}`
+        : 'Wattpad respondió correctamente y la biblioteca no contiene historias.';
+    } else {
+      if (!append) this.items = [];
+      this.state = 'unavailable';
+      this.statusMessage = `No se pudo consultar la biblioteca: ${result.error}`;
+      this.hasMore = false;
+    }
+    this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.items.length - 1));
   }
 
   private getFilteredItems(): LibraryItem[] {
@@ -41,51 +77,56 @@ export class LibraryView implements ViewInterface {
 
   public render(width: number, height: number): string[] {
     const lines: string[] = [];
-    const user = SessionManager.getUsername();
-
-    lines.push(...HeaderComponent.render({ width, connectedUser: user }));
+    lines.push(...HeaderComponent.render({ width, connectedUser: SessionManager.getUsername() }));
     lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Biblioteca personal de Wattpad${COLORS.RESET}`);
     lines.push('');
 
-    // Búsqueda en biblioteca
     const searchBorder = this.isSearching ? COLORS.ORANGE : COLORS.BORDER;
     lines.push(`  ${COLORS.TEXT_MUTED}Buscar en mi biblioteca:${COLORS.RESET} ${searchBorder}${this.filterQuery}${this.isSearching ? '_' : ''}${COLORS.RESET}  ${COLORS.TEXT_DIM}(Orden: ${this.filterSort === 'recent' ? 'Recientes' : 'Alfabético'})${COLORS.RESET}`);
     lines.push('');
 
-    if (this.statusMessage) {
-      lines.push(`  ${this.statusMessage}`);
-      lines.push('');
-    }
+    if (this.loading) lines.push(`  ${COLORS.ORANGE}Consultando Wattpad...${COLORS.RESET}`);
+    else lines.push(dataStateLine(this.state, this.statusMessage));
+    lines.push('');
 
     const filtered = this.getFilteredItems();
     if (filtered.length === 0) {
-      lines.push(`  ${COLORS.TEXT_MUTED}No hay historias guardadas en tu biblioteca.${COLORS.RESET}`);
-      lines.push(`  ${COLORS.TEXT_DIM}Usa "Buscar novelas" para descubrir historias y agregarlas a tu biblioteca.${COLORS.RESET}`);
+      if (this.state === 'unavailable') {
+        lines.push(`  ${COLORS.WARNING}La consulta falló; no se puede confirmar si la biblioteca está vacía. No se usó la caché local como sustituto.${COLORS.RESET}`);
+      } else if (this.filterQuery) {
+        lines.push(`  ${COLORS.TEXT_MUTED}Ninguna historia de la página actual coincide con "${this.filterQuery}".${COLORS.RESET}`);
+      } else {
+        lines.push(`  ${COLORS.TEXT_MUTED}Wattpad confirmó que la biblioteca está vacía. No se inventaron historias.${COLORS.RESET}`);
+        lines.push(`  ${COLORS.TEXT_DIM}Usa "Buscar novelas" para descubrir historias.${COLORS.RESET}`);
+      }
       lines.push('');
     } else {
-      filtered.forEach((item, idx) => {
-        const isSelected = idx === this.selectedIndex && !this.isSearching;
+      const pageSize = Math.max(1, Math.min(5, height - 18));
+      const start = Math.max(0, Math.min(this.selectedIndex - Math.floor(pageSize / 2), filtered.length - pageSize));
+      filtered.slice(start, start + pageSize).forEach((item, index) => {
+        const actualIndex = start + index;
+        const isSelected = actualIndex === this.selectedIndex && !this.isSearching;
         const pointer = isSelected ? `${COLORS.ORANGE}❯${COLORS.RESET} ` : '  ';
         const titleColor = isSelected ? `${COLORS.BOLD}${COLORS.ORANGE}` : COLORS.TEXT_MAIN;
-
         lines.push(`  ${pointer}${titleColor}${item.title}${COLORS.RESET}`);
-        lines.push(`      ${COLORS.TEXT_MUTED}Autor:${COLORS.RESET} @${item.authorUsername} · ${COLORS.TEXT_MUTED}Género:${COLORS.RESET} ${item.genre} · ${item.chaptersCount} partes`);
-        lines.push(`      ${COLORS.TEXT_DIM}Actualizada: ${formatDate(item.lastUpdated)}${COLORS.RESET}`);
+        lines.push(`      ${COLORS.TEXT_MUTED}Autor:${COLORS.RESET} @${item.authorUsername} · ${COLORS.TEXT_MUTED}Género:${COLORS.RESET} ${item.genre || 'sin dato'} · ${item.chaptersCount} partes`);
+        lines.push(`      ${COLORS.TEXT_DIM}Actualizada: ${item.lastUpdated ? formatDate(item.lastUpdated) : 'sin fecha'} · ID: ${item.storyId}${COLORS.RESET}`);
+        lines.push(`      ${COLORS.TEXT_DIM}${item.description ? item.description.slice(0, Math.max(20, width - 12)) : 'Sin descripción'}${COLORS.RESET}`);
         lines.push('');
       });
+      if (this.hasMore) lines.push(`  ${COLORS.TEXT_DIM}Hay más historias disponibles. Presiona M para cargar la siguiente página.${COLORS.RESET}`);
     }
 
-    const currentLines = lines.length;
-    const remaining = Math.max(1, height - currentLines - 4);
-    for (let i = 0; i < remaining; i++) {
-      lines.push('');
-    }
-
-    lines.push(...FooterComponent.render(['↑↓ Navegar', 'Tab Filtros/Buscar', 'D Quitar de biblioteca', 'Esc Volver'], width));
+    while (lines.length < height - 2) lines.push('');
+    lines.push(...FooterComponent.render(['↑↓ Navegar', 'R Actualizar', 'M Cargar más', 'Tab Orden', 'D Quitar caché local', 'Esc Volver'], width));
     return lines;
   }
 
-  public handleKey(event: KeyPressEvent): void {
+  public async handleKey(event: KeyPressEvent): Promise<void> {
+    if (event.key.toLowerCase() === 'r' && !event.ctrl) {
+      await this.load(0, false);
+      return;
+    }
     if (this.isSearching) {
       if (event.key === 'enter' || event.key === 'escape') {
         this.isSearching = false;
@@ -104,7 +145,7 @@ export class LibraryView implements ViewInterface {
 
     if (event.key === 'tab') {
       this.filterSort = this.filterSort === 'recent' ? 'alpha' : 'recent';
-      this.statusMessage = `${COLORS.INFO}Orden cambiado a: ${this.filterSort === 'recent' ? 'Recientes' : 'Alfabético'}${COLORS.RESET}`;
+      this.statusMessage = `Orden: ${this.filterSort === 'recent' ? 'Recientes' : 'Alfabético'}`;
       return;
     }
 
@@ -113,25 +154,29 @@ export class LibraryView implements ViewInterface {
       return;
     }
 
+    if (event.key.toLowerCase() === 'm' && !event.ctrl) {
+      if (!this.hasMore) {
+        this.statusMessage = 'Wattpad no indicó más historias en la biblioteca.';
+        return;
+      }
+      await this.load(this.offset + 30, true);
+      return;
+    }
+
     const filtered = this.getFilteredItems();
 
     if (event.key === 'up') {
-      if (filtered.length > 0) {
-        this.selectedIndex = (this.selectedIndex - 1 + filtered.length) % filtered.length;
-      }
+      if (filtered.length > 0) this.selectedIndex = (this.selectedIndex - 1 + filtered.length) % filtered.length;
     } else if (event.key === 'down') {
-      if (filtered.length > 0) {
-        this.selectedIndex = (this.selectedIndex + 1) % filtered.length;
-      }
+      if (filtered.length > 0) this.selectedIndex = (this.selectedIndex + 1) % filtered.length;
     } else if (event.key.toLowerCase() === 'd') {
       const item = filtered[this.selectedIndex];
       if (item) {
         LibraryService.removeFromLibrary(item.storyId);
         this.items = this.items.filter((i) => i.storyId !== item.storyId);
-        this.statusMessage = `${COLORS.SUCCESS}✓ "${item.title}" eliminada de tu biblioteca.${COLORS.RESET}`;
-        if (this.selectedIndex >= this.items.length) {
-          this.selectedIndex = Math.max(0, this.items.length - 1);
-        }
+        this.state = this.items.length ? 'fresh' : 'empty';
+        this.statusMessage = 'Quitada únicamente de la caché local; Wattpad no fue modificado.';
+        this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.items.length - 1));
       }
     }
   }

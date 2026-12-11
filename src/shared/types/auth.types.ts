@@ -10,6 +10,8 @@ export interface UserSession {
   token?: string;
   refreshToken?: string;
   cookies?: Record<string, string>;
+  /** User-Agent reported by the browser that completed the Wattpad login. */
+  userAgent?: string;
   createdAt: string;
   expiresAt?: string;
   email?: string;

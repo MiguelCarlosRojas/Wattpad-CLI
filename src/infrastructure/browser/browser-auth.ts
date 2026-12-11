@@ -163,6 +163,25 @@ export class BrowserAuth {
     }
   }
 
+  /** A username is only a navigation hint here; it never proves authentication. */
+  private static async readProfileNavigationHint(page: Page): Promise<string | null> {
+    try {
+      const hint = await page.evaluate(() => {
+        const current = new URL(location.href);
+        const routeMatch = current.pathname.match(/^\/user\/([^/]+)/i);
+        if (routeMatch) return decodeURIComponent(routeMatch[1]);
+        const value = (window as any).wattpad?.utils?.getCurrentUserAttr?.('username');
+        if (typeof value === 'string' && value.trim()) return value.trim();
+        const anchor = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href]'))
+          .map((node) => { try { return new URL(node.href); } catch { return null; } })
+          .find((url) => url?.origin === location.origin && /^\/user\/[^/]+\/?$/i.test(url.pathname));
+        const match = anchor?.pathname.match(/^\/user\/([^/]+)/i);
+        return match ? decodeURIComponent(match[1]) : null;
+      });
+      return typeof hint === 'string' && /^[\p{L}\p{N}_.-]{1,50}$/u.test(hint) ? hint : null;
+    } catch { return null; }
+  }
+
   private static async pause(signal: AbortSignal, durationMs: number): Promise<void> {
     if (signal.aborted) return;
     await new Promise<void>((resolve) => {
@@ -209,6 +228,7 @@ export class BrowserAuth {
       progress('✓ Wattpad abierto. Inicia sesión en la ventana y completa cualquier verificación solicitada.');
 
       let lastWaitingMessage = 0;
+      const profileInitialized = new WeakSet<Page>();
       while (Date.now() < deadline) {
         if (signal.aborted) return { success: false, reason: 'cancelled', message: 'Inicio de sesión cancelado.' };
         const pages = context.pages().filter((candidate) => !candidate.isClosed());
@@ -216,9 +236,39 @@ export class BrowserAuth {
 
         for (const candidate of pages) {
           if (!candidate.url().startsWith(env.WATTPAD_BASE_URL)) continue;
-          const identity = await this.readAuthenticatedIdentity(candidate);
-          if (!identity) continue;
+          let identity = await this.readAuthenticatedIdentity(candidate);
+          if (!identity) {
+            const navigationHint = await this.readProfileNavigationHint(candidate);
+            if (!navigationHint || profileInitialized.has(candidate)) continue;
+            profileInitialized.add(candidate);
+            progress('Inicializando la sesión de Wattpad y comprobando la identidad...');
+            await candidate.goto(`${env.WATTPAD_BASE_URL}/user/${encodeURIComponent(navigationHint)}`, {
+              waitUntil: 'domcontentloaded', timeout: Math.max(1_000, Math.min(env.WATTPAD_TIMEOUT_MS, deadline - Date.now())),
+            });
+            continue;
+          }
           progress('◉ Sesión reconocida por la aplicación web de Wattpad. Comprobando el perfil…');
+
+          const profilePageUrl = `${env.WATTPAD_BASE_URL}/user/${encodeURIComponent(identity.username)}`;
+          const profilePath = new URL(profilePageUrl).pathname.replace(/\/$/, '');
+          if (new URL(candidate.url()).pathname.replace(/\/$/, '') !== profilePath) {
+            progress('Inicializando automaticamente el perfil de Wattpad...');
+            await candidate.goto(profilePageUrl, {
+              waitUntil: 'domcontentloaded',
+              timeout: Math.max(1_000, Math.min(env.WATTPAD_TIMEOUT_MS, deadline - Date.now())),
+            });
+          }
+          // The authenticated identity was already read from Wattpad before navigation.
+          // Some page transitions discard the client-side model; that is not proof the
+          // session vanished. Give the profile page time to bootstrap, then corroborate
+          // with its authenticated HTTP resources below.
+          await this.pause(signal, Math.min(1_500, Math.max(0, deadline - Date.now())));
+          if (signal.aborted) return { success: false, reason: 'cancelled', message: 'Inicio de sesion cancelado.' };
+          const initializedIdentity = await this.readAuthenticatedIdentity(candidate);
+          if (initializedIdentity && (initializedIdentity.userId !== identity.userId || initializedIdentity.username.toLowerCase() !== identity.username.toLowerCase())) {
+            return { success: false, reason: 'not-authenticated', message: 'La identidad cambio durante la inicializacion del perfil. No se guardo la sesion.' };
+          }
+          if (initializedIdentity) identity = initializedIdentity;
 
           const cookies = await context.cookies(env.WATTPAD_BASE_URL);
           const cookieMap = Object.fromEntries(cookies.map((cookie) => [cookie.name, cookie.value]));
@@ -233,24 +283,57 @@ export class BrowserAuth {
             displayName: identity.displayName,
             avatarUrl: identity.avatarUrl,
             cookies: cookieMap,
+            userAgent: await candidate.evaluate(() => navigator.userAgent),
             createdAt: now,
             lastVerifiedAt: now,
             verified: false,
           };
-          // Wattpad's authenticated currentUser model proves the identity. The public
-          // profile endpoint is best-effort and may reject app-origin cookies, so
-          // retain only real fields supplied by Wattpad when enrichment is unavailable.
-          const remoteProfile = await WattpadApiClient.getProfile(identity.username, candidateSession, identity.userId);
+          progress('Consultando perfil y biblioteca desde la sesión autenticada del navegador...');
+          const profileApiUrl = `${env.WATTPAD_API_BASE_URL}/users/${encodeURIComponent(identity.username)}?fields=id,username,name,description,avatar,numFollowers,numFollowing,numStoriesPublished,verified`;
+          const libraryUrl = `${env.WATTPAD_API_BASE_URL}/users/${encodeURIComponent(identity.username)}/library?limit=1`;
+          const bootstrap = await candidate.evaluate(async ({ profileUrl, libraryUrl }) => {
+            const request = async (url: string) => {
+              try {
+                const target = new URL(url, location.href);
+                if (target.origin !== location.origin) return { ok: false, status: 0, data: null, shape: 'cross-origin' };
+                const response = await fetch(target.href, { credentials: 'include', headers: { Accept: 'application/json' } });
+                const body = await response.text();
+                let data: unknown = null;
+                try { data = JSON.parse(body); } catch { /* Do not return or log response text. */ }
+                const shape = data ? 'json' : body.trimStart().startsWith('<') ? 'html' : body ? 'non-json' : 'empty';
+                return { ok: response.ok, status: response.status, data, shape };
+              } catch { return { ok: false, status: 0, data: null, shape: 'network' }; }
+            };
+            const profile = await request(profileUrl);
+            const library = await request(libraryUrl);
+            return { profile, library };
+          }, { profileUrl: profileApiUrl, libraryUrl });
+          const remoteProfile = bootstrap.profile.ok && bootstrap.profile.shape === 'json'
+            ? WattpadApiClient.profileFromData(bootstrap.profile.data, identity.username, identity.userId)
+            : null;
+          if (bootstrap.profile.shape === 'json' && (!remoteProfile || remoteProfile.id !== identity.userId || remoteProfile.username.toLowerCase() !== identity.username.toLowerCase())) {
+            progress(`La consulta de perfil no se validó (HTTP ${bootstrap.profile.status}; ${bootstrap.profile.shape}).`);
+            return { success: false, reason: 'profile-unavailable', message: 'Wattpad confirmó la identidad en el navegador, pero no se pudo validar el perfil mediante una solicitud. No se guardó la sesión.' };
+          }
+          if (!remoteProfile) progress('El perfil API no estuvo disponible; se usarán solo los campos del modelo autenticado de Wattpad.');
+          const libraryData = bootstrap.library.data as { stories?: unknown } | null;
+          const serviceStatus = bootstrap.library.ok && bootstrap.library.shape === 'json' && Array.isArray(libraryData?.stories)
+            ? 'connected' : bootstrap.library.status === 401 ? 'expired' : 'offline';
+          if (serviceStatus === 'expired') {
+            progress(`El perfil coincide, pero biblioteca no se validó (HTTP ${bootstrap.library.status}; ${bootstrap.library.shape}).`);
+            return { success: false, reason: serviceStatus === 'expired' ? 'not-authenticated' : 'profile-unavailable', message: serviceStatus === 'expired'
+              ? 'Wattpad rechazó la sesión al consultar un recurso de cuenta. No se guardó.'
+              : 'El perfil respondió, pero no se pudo verificar un recurso autenticado de la cuenta. No se guardó la sesión.' };
+          }
+          if (serviceStatus === 'offline') {
+            progress(`Identidad real confirmada; biblioteca no está disponible por esta ruta (HTTP ${bootstrap.library.status}; ${bootstrap.library.shape}).`);
+          }
           const profile = remoteProfile || {
-            id: identity.userId,
-            username: identity.username,
-            displayName: identity.displayName,
-            avatarUrl: identity.avatarUrl,
-            description: identity.description,
-            followers: identity.followers,
-            following: identity.following,
-            publishedStories: identity.publishedStories,
-            fetchedAt: now,
+            id: identity.userId, username: identity.username, displayName: identity.displayName,
+            avatarUrl: identity.avatarUrl, description: identity.description,
+            followers: identity.followers, following: identity.following, publishedStories: identity.publishedStories,
+            profileUrl: `${env.WATTPAD_BASE_URL}/user/${encodeURIComponent(identity.username)}`,
+            fetchedAt: new Date().toISOString(),
           };
           const session: UserSession = {
             ...candidateSession,
@@ -261,9 +344,7 @@ export class BrowserAuth {
             profile,
             verified: true,
           };
-          progress(remoteProfile
-            ? 'Identity and remote profile verified. Saving protected session...'
-            : 'Identity confirmed by Wattpad. Remote profile unavailable; saving available account fields...');
+          progress('Perfil e identidad verificados. Guardando la sesión protegida...');
           return { success: true, session };
         }
 

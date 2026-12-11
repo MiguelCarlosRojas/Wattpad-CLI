@@ -7,24 +7,39 @@ import { SessionManager } from '../../../auth/session/session-manager';
 import { LocalStore } from '../../../infrastructure/persistence/local-store';
 import { COLORS } from '../../../shared/constants/colors.constants';
 import { formatNumber, formatDate } from '../../../shared/utils/string-utils';
+import { StoryDetailsService } from '../story-details-service';
+import { WattpadStoryDetails } from '../../../shared/types/story.types';
+import { openExternalUrl } from '../../../platform/browser/open-external';
 
 export class StoryDetailView implements ViewInterface {
   public id = 'story-detail' as const;
   private story: SearchResultItem;
   private selectedIndex = 0;
   private statusMessage = '';
+  private details: WattpadStoryDetails | null = null;
 
   private onBack: () => void;
+  private onReadStory: () => void;
 
   private items: MenuItem[] = [
-    { id: 'add-library', label: 'Agregar a mi biblioteca', subtitle: 'Guarda esta historia para leer sus capítulos' },
+    { id: 'read-chapters', label: 'Consultar capítulos', subtitle: 'Actualizar datos y contenido disponible de Wattpad' },
+    { id: 'add-library', label: 'Guardar referencia local', subtitle: 'Guarda esta historia para leer sus capítulos' },
     { id: 'open-url', label: 'Abrir en Wattpad', subtitle: 'Ver la página web oficial de la historia' },
     { id: 'back', label: 'Volver a resultados', subtitle: 'Regresar a la lista de búsqueda' },
   ];
 
-  constructor(story: SearchResultItem, onBack: () => void) {
+  constructor(story: SearchResultItem, onReadStory: () => void, onBack: () => void) {
     this.story = story;
+    this.onReadStory = onReadStory;
     this.onBack = onBack;
+  }
+
+  public async init(): Promise<void> {
+    const result = await StoryDetailsService.getDetails(this.story.id);
+    if (result.success) {
+      this.details = result.data;
+      this.statusMessage = `Detalles actualizados desde Wattpad · ${new Date(result.fetchedAt).toLocaleTimeString()}`;
+    } else this.statusMessage = `No se pudieron actualizar los detalles: ${result.error}`;
   }
 
   public render(width: number, height: number): string[] {
@@ -65,6 +80,10 @@ export class StoryDetailView implements ViewInterface {
       lines.push(`  ${this.statusMessage}`);
       lines.push('');
     }
+    if (this.details) {
+      lines.push(`  ${COLORS.TEXT_DIM}Consulta real: ${this.details.parts.length} partes, ${this.details.categories.length} categorías, ${this.details.tags.length} etiquetas${COLORS.RESET}`);
+      lines.push('');
+    }
 
     lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Acciones:${COLORS.RESET}`);
     lines.push('');
@@ -84,7 +103,11 @@ export class StoryDetailView implements ViewInterface {
     return lines;
   }
 
-  public handleKey(event: KeyPressEvent): void {
+  public async handleKey(event: KeyPressEvent): Promise<void> {
+    if (event.key.toLowerCase() === 'r' && !event.ctrl) {
+      await this.init();
+      return;
+    }
     if (event.key === 'up') {
       this.selectedIndex = (this.selectedIndex - 1 + this.items.length) % this.items.length;
     } else if (event.key === 'down') {
@@ -93,7 +116,9 @@ export class StoryDetailView implements ViewInterface {
       this.onBack();
     } else if (event.key === 'enter') {
       const selected = this.items[this.selectedIndex];
-      if (selected.id === 'add-library') {
+      if (selected.id === 'read-chapters') {
+        this.onReadStory();
+      } else if (selected.id === 'add-library') {
         const lib = LocalStore.loadLibrary();
         const exists = lib.some((item) => item.storyId === this.story.id);
         if (!exists) {
@@ -111,12 +136,17 @@ export class StoryDetailView implements ViewInterface {
             addedAt: new Date().toISOString(),
           });
           LocalStore.saveLibrary(lib);
-          this.statusMessage = `${COLORS.SUCCESS}✓ Historia agregada a tu biblioteca.${COLORS.RESET}`;
+          this.statusMessage = `${COLORS.SUCCESS}✓ Referencia guardada localmente. Wattpad no fue modificado.${COLORS.RESET}`;
         } else {
           this.statusMessage = `${COLORS.WARNING}Esta historia ya está en tu biblioteca.${COLORS.RESET}`;
         }
       } else if (selected.id === 'open-url') {
-        this.statusMessage = `${COLORS.INFO}Enlace oficial: ${this.story.wattpadUrl}${COLORS.RESET}`;
+        try {
+          openExternalUrl(this.story.wattpadUrl);
+          this.statusMessage = `${COLORS.INFO}Historia abierta en el navegador.${COLORS.RESET}`;
+        } catch (error) {
+          this.statusMessage = `${COLORS.WARNING}${error instanceof Error ? error.message : 'No se pudo abrir Wattpad.'}${COLORS.RESET}`;
+        }
       } else if (selected.id === 'back') {
         this.onBack();
       }

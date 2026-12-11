@@ -10,13 +10,18 @@ export class MainMenuView implements ViewInterface {
   private selectedIndex = 0;
   private onNavigate: (screen: ScreenId) => void;
 
-  // Las 5 opciones principales en estricto orden oficial
+  // Opciones que cuentan con una pantalla o acción disponible.
   private items: MenuItem[] = [
-    { id: 'search', label: 'Buscar novelas', subtitle: 'Descubre y filtra historias disponibles en Wattpad' },
-    { id: 'inbox', label: 'Buzón', subtitle: 'Mensajes, conversaciones y notificaciones' },
-    { id: 'library', label: 'Biblioteca', subtitle: 'Tus historias guardadas en Wattpad' },
-    { id: 'create-story', label: 'Crear historia', subtitle: 'Asistente para iniciar un nuevo manuscrito' },
-    { id: 'my-stories', label: 'Mis historias', subtitle: 'Tus obras, borradores, capítulos y publicaciones' },
+    { id: 'search', label: 'Buscar novelas', subtitle: 'Descubre y filtra historias disponibles en Wattpad', badge: 'WATTPAD', badgeColor: COLORS.SUCCESS },
+    { id: 'inbox', label: 'Comentarios y actividad', subtitle: 'Recuentos públicos reales y enlaces a la página oficial', badge: 'NAVEGADOR', badgeColor: COLORS.INFO },
+    { id: 'notifications', label: 'Notificaciones', subtitle: 'Se consultan en el sitio oficial; la CLI no las lee', badge: 'REQUIERE WATTPAD', badgeColor: COLORS.WARNING },
+    { id: 'library', label: 'Biblioteca', subtitle: 'Tus historias guardadas en Wattpad', badge: 'WATTPAD', badgeColor: COLORS.SUCCESS },
+    { id: 'my-stories', label: 'Mis historias', subtitle: 'Publicaciones remotas y manuscritos locales', badge: 'WATTPAD + LOCAL', badgeColor: COLORS.INFO },
+    { id: 'create-story', label: 'Crear historia', subtitle: 'Crea un manuscrito local y capítulos sin conexión', badge: 'LOCAL', badgeColor: COLORS.INFO },
+    { id: 'profile', label: 'Mi perfil', subtitle: 'Perfil validado de la cuenta conectada', badge: 'WATTPAD', badgeColor: COLORS.SUCCESS },
+    { id: 'settings', label: 'Configuración', subtitle: 'Preferencias locales de Wattpad CLI', badge: 'LOCAL', badgeColor: COLORS.INFO },
+    { id: 'updates', label: 'Actualizaciones', subtitle: 'Comprobar actualizaciones de Wattpad CLI', badge: 'GITHUB', badgeColor: COLORS.SUCCESS },
+    { id: 'logout', label: 'Cerrar sesión', subtitle: 'Desconectar esta cuenta de este dispositivo' },
   ];
 
   constructor(onNavigate: (screen: ScreenId) => void) {
@@ -34,10 +39,10 @@ export class MainMenuView implements ViewInterface {
     lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Menú principal${COLORS.RESET}`);
     lines.push('');
 
-    // Lista de las 5 opciones con espaciado consistente e indentación de 2 espacios
+    // Lista con espaciado consistente e indentación de 2 espacios
     const menuLines = MenuListComponent.render(this.items, this.selectedIndex, {
       indent: 2,
-      extraSpacing: true,
+      extraSpacing: false,
     });
     lines.push(...menuLines);
 

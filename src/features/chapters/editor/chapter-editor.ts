@@ -7,7 +7,7 @@ import { SessionManager } from '../../../auth/session/session-manager';
 import { COLORS } from '../../../shared/constants/colors.constants';
 import { countWords } from '../../../shared/utils/string-utils';
 import { divider } from '../../../shared/utils/ansi';
-import { env } from '../../../shared/config/env.config';
+import { LocalStore } from '../../../infrastructure/persistence/local-store';
 
 export class ChapterEditor implements ViewInterface {
   public id = 'chapter-editor' as const;
@@ -19,6 +19,7 @@ export class ChapterEditor implements ViewInterface {
   private isPreview = false;
   private isSaved = true;
   private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoSaveSeconds: number;
 
   private onExit: () => void;
 
@@ -26,6 +27,7 @@ export class ChapterEditor implements ViewInterface {
     this.storyTitle = storyTitle;
     this.chapter = chapter;
     this.onExit = onExit;
+    this.autoSaveSeconds = Math.min(300, Math.max(5, LocalStore.loadSettings().autoSaveIntervalSeconds));
 
     if (initialContent) {
       this.lines = initialContent.split('\n');
@@ -41,7 +43,7 @@ export class ChapterEditor implements ViewInterface {
     this.autoSaveTimer = setTimeout(() => {
       this.autoSaveTimer = null;
       if (!this.isSaved) this.saveCurrent();
-    }, env.WATTPAD_AUTOSAVE_INTERVAL * 1000);
+    }, this.autoSaveSeconds * 1000);
     this.autoSaveTimer.unref?.();
   }
 
@@ -77,7 +79,7 @@ export class ChapterEditor implements ViewInterface {
       `  ${COLORS.BOLD}${COLORS.ORANGE}Editor de Capítulos${COLORS.RESET} · ${COLORS.TEXT_MAIN}${this.storyTitle}${COLORS.RESET} / ${COLORS.BOLD}${this.chapter.title}${COLORS.RESET}`
     );
     screenLines.push(
-      `  ${COLORS.TEXT_MUTED}Palabras:${COLORS.RESET} ${words}  ·  ${COLORS.TEXT_MUTED}Caracteres:${COLORS.RESET} ${chars}  ·  ${saveStatus}`
+      `  ${COLORS.TEXT_MUTED}Palabras:${COLORS.RESET} ${words}  ·  ${COLORS.TEXT_MUTED}Caracteres:${COLORS.RESET} ${chars}  ·  ${saveStatus}  ·  ${COLORS.TEXT_DIM}Autoguardado: ${this.autoSaveSeconds}s${COLORS.RESET}`
     );
     screenLines.push('');
     screenLines.push(divider(width));
@@ -129,9 +131,9 @@ export class ChapterEditor implements ViewInterface {
   }
 
   public handleKey(event: KeyPressEvent): void {
-    // Escape: Guardar y salir
+    // Escape: Guardar si hay cambios y salir
     if (event.key === 'escape') {
-      this.saveCurrent();
+      if (!this.isSaved) this.saveCurrent();
       this.onExit();
       return;
     }

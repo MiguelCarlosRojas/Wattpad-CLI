@@ -6,6 +6,32 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ---
 
+## [0.0.5] - 2026-12-11
+
+### Añadido
+- Sección "Comentarios y actividad" con recuentos públicos reales por historia y capítulo, fechas y enlace al capítulo oficial. No intenta recuperar mensajes privados retirados por Wattpad.
+- Sección "Notificaciones" como acceso honesto al sitio oficial; no consulta la ruta retirada que devolvía HTTP 404.
+- Pantallas de Mi perfil, Configuración y Actualizaciones conectadas al menú principal.
+- Paginación en Biblioteca y en Mis historias, con indicadores diferenciados de información actualizada, local, vacía, parcial, no disponible, no compatible y requiere abrir Wattpad.
+- Consulta de capítulos publicados desde la administración de una historia, con recuentos de comentarios y fechas reales.
+- Copia de seguridad completa del manuscrito local y restauración de versiones anteriores de capítulos.
+- Diagnóstico ampliado con estados OK, PARTIAL, UNAVAILABLE, UNSUPPORTED y NOT_CHECKED.
+
+### Corregido
+- El menú principal abre todas las secciones y ya no presenta "Buzón" como si los mensajes privados siguieran disponibles.
+- "Publicar" ya no afirma que los cambios se publicaron: abre el editor oficial de Wattpad.
+- El editor usa el intervalo de autoguardado configurado y evita reescribir o respaldar capítulos sin cambios.
+- Las métricas remotas de Mis historias ya no se sobrescriben con ceros del manuscrito local.
+- Las categorías numéricas de Wattpad no se muestran como si fueran nombres de género.
+- La exportación genera un nombre de archivo seguro incluso con títulos vacíos o solo símbolos.
+
+### Limitaciones declaradas
+- La lectura del texto de comentarios y de notificaciones no tiene integración autorizada en la CLI; se realiza en Wattpad.
+- La publicación automática de capítulos no está implementada.
+- La biblioteca vacía solo se informa tras una respuesta JSON válida de Wattpad; los errores no se muestran como listas vacías.
+
+---
+
 ## [0.0.4] - 2026-12-11
 
 ### Corregido

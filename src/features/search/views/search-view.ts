@@ -14,7 +14,10 @@ export class SearchView implements ViewInterface {
   private query = 'fantasía';
   private results: SearchResultItem[] = [];
   private selectedIndex = 0;
+  private offset = 0;
+  private hasMore = false;
   private isLoading = false;
+  private statusMessage = '';
   private showFilters = false;
   private filtersPanel = new SearchFiltersPanel();
   private focusMode: 'input' | 'results' | 'filters' = 'results';
@@ -31,11 +34,20 @@ export class SearchView implements ViewInterface {
     await this.performSearch();
   }
 
-  private async performSearch(): Promise<void> {
+  private async performSearch(offset = this.offset): Promise<void> {
     if (!this.query.trim()) return;
     this.isLoading = true;
     const filters = this.filtersPanel.getFilters(this.query);
-    this.results = await SearchService.search(filters);
+    const result = await SearchService.search(filters, offset);
+    if (result.success) {
+      this.results = result.data;
+      this.offset = offset;
+      this.hasMore = result.pagination?.hasMore || false;
+      this.statusMessage = `Wattpad · página ${Math.floor(offset / 20) + 1}${result.pagination?.total === undefined ? '' : ` · ${result.pagination.total} resultados`} · ${new Date(result.fetchedAt).toLocaleTimeString()}`;
+    } else {
+      this.results = [];
+      this.statusMessage = `Error de Wattpad: ${result.error}`;
+    }
     this.selectedIndex = 0;
     this.isLoading = false;
   }
@@ -46,6 +58,7 @@ export class SearchView implements ViewInterface {
 
     lines.push(...HeaderComponent.render({ width, connectedUser: user }));
     lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Buscar novelas en Wattpad${COLORS.RESET}`);
+    if (this.statusMessage) lines.push(`  ${COLORS.TEXT_DIM}${this.statusMessage}${COLORS.RESET}`);
     lines.push('');
 
     // Barra de búsqueda interactiva
@@ -64,7 +77,7 @@ export class SearchView implements ViewInterface {
       lines.push(`  ${COLORS.ORANGE}⏳ Buscando en Wattpad...${COLORS.RESET}`);
       lines.push('');
     } else if (this.results.length === 0) {
-      lines.push(`  ${COLORS.TEXT_MUTED}No se encontraron resultados para "${this.query}". Presiona Tab para ajustar filtros o escribe otro término.${COLORS.RESET}`);
+      lines.push(`  ${COLORS.TEXT_MUTED}${this.statusMessage.startsWith('Error') ? 'La consulta falló; no se puede confirmar que no haya resultados.' : `No se encontraron resultados para "${this.query}". Presiona Tab para ajustar filtros o escribe otro término.`}${COLORS.RESET}`);
       lines.push('');
     } else {
       lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MUTED}Resultados (${this.results.length}):${COLORS.RESET}`);
@@ -95,7 +108,7 @@ export class SearchView implements ViewInterface {
       lines.push('');
     }
 
-    lines.push(...FooterComponent.render(['↑↓ Navegar', 'Enter Ver novela', 'Tab Filtros/Buscar', 'Esc Volver'], width));
+    lines.push(...FooterComponent.render(['↑↓ Navegar', '←→ Página', 'Enter Ver novela', 'R Actualizar', 'Tab Filtros/Buscar', 'Esc Volver'], width));
     return lines;
   }
 
@@ -107,6 +120,11 @@ export class SearchView implements ViewInterface {
       } else {
         this.onBack();
       }
+      return;
+    }
+
+    if (event.key.toLowerCase() === 'r' && !event.ctrl && this.focusMode === 'results') {
+      await this.performSearch(this.offset);
       return;
     }
 
@@ -126,14 +144,14 @@ export class SearchView implements ViewInterface {
     if (this.focusMode === 'filters') {
       const handled = this.filtersPanel.handleKey(event.key);
       if (handled) {
-        await this.performSearch();
+        await this.performSearch(0);
       }
       return;
     }
 
     if (this.focusMode === 'input') {
       if (event.key === 'enter') {
-        await this.performSearch();
+        await this.performSearch(0);
         this.focusMode = 'results';
       } else if (event.key === 'backspace') {
         this.query = this.query.slice(0, -1);
@@ -157,6 +175,10 @@ export class SearchView implements ViewInterface {
         if (item) {
           this.onSelectStory(item);
         }
+      } else if (event.key === 'right' && this.hasMore) {
+        await this.performSearch(this.offset + 20);
+      } else if (event.key === 'left' && this.offset > 0) {
+        await this.performSearch(Math.max(0, this.offset - 20));
       }
     }
   }

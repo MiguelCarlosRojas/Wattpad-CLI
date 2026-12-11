@@ -2,7 +2,7 @@
 import { bootstrap } from './app/bootstrap/main';
 
 const args = process.argv.slice(2);
-const isCliFlag = args.includes('--version') || args.includes('-v') || args.includes('/version') || args.includes('/update') || args.includes('--update') || args.includes('--help') || args.includes('-h');
+const isCliFlag = args.includes('--version') || args.includes('-v') || args.includes('/version') || args.includes('/update') || args.includes('--update') || args.includes('--help') || args.includes('-h') || args[0]?.toLowerCase() === 'doctor';
 const isRenderOrServer = (Boolean(process.env.PORT) || Boolean(process.env.RENDER)) && !process.stdin.isTTY && !isCliFlag;
 
 if (isRenderOrServer) {

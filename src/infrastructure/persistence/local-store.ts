@@ -234,8 +234,21 @@ export class LocalStore {
     const filename = `${String(chapter.number).padStart(3, '0')}-${safeTitle}.md`;
     const filePath = path.join(chapDir, filename);
 
-    // Respaldo previo si ya existía
+    // Si el contenido no cambió, no se reescribe ni se crea otro respaldo.
     if (fs.existsSync(filePath)) {
+      const previous = fs.readFileSync(filePath, 'utf8');
+      if (previous === content) {
+        chapter.filePath = filePath;
+        chapter.wordsCount = content.trim().split(/\s+/).filter(Boolean).length;
+        chapter.charsCount = content.length;
+        const unchangedMetaFile = path.join(storyDir, 'chapters.json');
+        const unchangedMetas = FileManager.readJson<ChapterMetadata[]>(unchangedMetaFile) || [];
+        const unchangedIdx = unchangedMetas.findIndex((c) => c.id === chapter.id || c.number === chapter.number);
+        if (unchangedIdx >= 0) unchangedMetas[unchangedIdx] = chapter;
+        else unchangedMetas.push(chapter);
+        FileManager.writeJson(unchangedMetaFile, unchangedMetas);
+        return;
+      }
       FileManager.createBackup(filePath, path.join(storyDir, 'backups'));
     }
 
