@@ -5,6 +5,8 @@ import { HeaderComponent } from '../../platform/terminal/components/header';
 import { COLORS } from '../../shared/constants/colors.constants';
 import { runUpdateCommand } from '../../infrastructure/update/update-service';
 import { runDoctor } from '../../infrastructure/diagnostics/doctor';
+import { runTerminalCommand } from '../../platform/terminal/terminal-commands';
+import { applyTerminalPreferences } from '../../platform/terminal/terminal-config';
 
 export async function bootstrap(): Promise<void> {
   const args = process.argv.slice(2);
@@ -31,6 +33,11 @@ export async function bootstrap(): Promise<void> {
     return;
   }
 
+  if (args[0]?.toLowerCase() === 'terminal') {
+    await runTerminalCommand(args.slice(1));
+    return;
+  }
+
   if (args.includes('--help') || args.includes('-h') || args.includes('help')) {
     const lines = HeaderComponent.render({ width: 80 });
     console.log(lines.join('\n'));
@@ -50,6 +57,7 @@ export async function bootstrap(): Promise<void> {
     console.log('');
     console.log(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Comandos:${COLORS.RESET}`);
     console.log(`    wattpad doctor   : Diagnóstico con estados OK/PARTIAL/UNAVAILABLE/UNSUPPORTED/NOT_CHECKED`);
+    console.log(`    wattpad terminal : Terminal, protocolos gráficos y configuración reversible`);
     console.log(`    wattpad /update  : Comprobar e instalar actualizaciones verificadas`);
     console.log('');
     console.log(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Navegación universal:${COLORS.RESET}`);
@@ -64,6 +72,7 @@ export async function bootstrap(): Promise<void> {
   }
 
   // Iniciar la TUI interactiva
+  applyTerminalPreferences();
   const shell = new AppShell();
   LifecycleManager.setup(() => shell.shutdown());
   await shell.start();

@@ -19,6 +19,7 @@ import { LibraryView } from '../features/library/views/library-view';
 import { CreateStoryWizard } from '../features/create-story/views/create-story-wizard';
 import { MyStoriesView } from '../features/my-stories/views/my-stories-view';
 import { StoryManageView } from '../features/my-stories/views/story-manage-view';
+import { ImagePreviewView, ImagePreviewSource } from '../features/images/image-preview-view';
 import { StoryService } from '../features/my-stories/story-service';
 import { ChapterListView } from '../features/chapters/views/chapter-list-view';
 import { ChapterEditor } from '../features/chapters/editor/chapter-editor';
@@ -30,6 +31,7 @@ import { KeyPressEvent } from '../shared/types/navigation.types';
 import { COLORS } from '../shared/constants/colors.constants';
 import { UpdateService, UpdateCheckResult } from '../infrastructure/update/update-service';
 import { env } from '../shared/config/env.config';
+import { applyRuntimeGraphicsProbe } from '../platform/terminal/diagnostics/terminal-diagnostics';
 
 export class AppShell {
   private nav: NavigationManager;
@@ -43,14 +45,13 @@ export class AppShell {
 
   private paletteCommands = [
     { label: '1. Buscar novelas', action: () => this.openSearch() },
-    { label: '2. Comentarios y actividad', action: () => this.openInbox() },
+    { label: '2. Biblioteca', action: () => this.openLibrary() },
     { label: '3. Notificaciones', action: () => this.openNotifications() },
-    { label: '4. Biblioteca', action: () => this.openLibrary() },
-    { label: '5. Mis historias', action: () => this.openMyStories() },
-    { label: '6. Crear historia', action: () => this.openCreateStory() },
-    { label: '7. Mi perfil', action: () => this.openProfile() },
-    { label: '8. Configuración', action: () => this.openSettings() },
-    { label: '9. Actualizaciones', action: () => this.openUpdates() },
+    { label: '4. Mis historias', action: () => this.openMyStories() },
+    { label: '5. Crear historia', action: () => this.openCreateStory() },
+    { label: '6. Mi perfil', action: () => this.openProfile() },
+    { label: '7. Configuración', action: () => this.openSettings() },
+    { label: '8. Actualizaciones', action: () => this.openUpdates() },
     { label: 'Cerrar sesión', action: () => this.logout() },
     { label: 'Salir de Wattpad CLI', action: () => this.shutdown() },
   ];
@@ -64,6 +65,11 @@ export class AppShell {
 
   public async start(): Promise<void> {
     this.isRunning = true;
+
+    // Antes de entrar al buffer alternativo se consulta al propio emulador.
+    // Si confirma SIXEL se usa; si lo niega, se evita enviar secuencias a ciegas.
+    await applyRuntimeGraphicsProbe();
+
     TerminalAdapter.enterAltBuffer();
     TerminalAdapter.clearScreen();
 
@@ -108,6 +114,8 @@ export class AppShell {
 
   private handleViewTransition(): void {
     if (!this.isRunning) return;
+    const active = this.nav.getActiveView();
+    if (active instanceof MainMenuView) active.refreshStats();
     AnsiRenderer.reset();
     TerminalAdapter.clearScreen();
     this.requestRender();
@@ -147,7 +155,7 @@ export class AppShell {
         lines = this.renderCommandPalette(lines, width);
       }
 
-      AnsiRenderer.render(lines);
+      AnsiRenderer.render(lines, this.isPaletteOpen ? [] : activeView.getGraphics?.() ?? []);
     } finally {
       this.isRendering = false;
       if (this.renderPending) {
@@ -279,17 +287,39 @@ export class AppShell {
   }
 
   public openSearch(): void {
+    const openPreview = (story: SearchResultItem, avatarUrl?: string): void => {
+      this.openImagePreview({
+        title: story.title,
+        subtitle: `${story.authorName} (@${story.authorUsername})`,
+        coverUrl: story.coverUrl,
+        avatarUrl: avatarUrl || story.authorAvatarUrl,
+        storyUrl: story.wattpadUrl,
+      });
+    };
+
     const view = new SearchView(
       (story: SearchResultItem) => {
         this.nav.pushView(new StoryDetailView(
           story,
           () => this.nav.pushView(new StoryReaderView(story.id, story.title, () => this.nav.popView())),
           () => this.nav.popView(),
+          (avatarUrl?: string) => openPreview(story, avatarUrl),
+          () => this.requestRender(),
         ));
       },
-      () => this.nav.popView()
+      () => this.nav.popView(),
+      (story: SearchResultItem) => openPreview(story),
+      () => this.requestRender(),
     );
     this.nav.pushView(view);
+  }
+
+  public openImagePreview(source: ImagePreviewSource): void {
+    this.nav.pushView(new ImagePreviewView(
+      source,
+      () => this.nav.popView(),
+      () => this.requestRender(),
+    ));
   }
 
   public openInbox(): void {

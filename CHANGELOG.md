@@ -6,6 +6,26 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ---
 
+## [0.0.6] - 2026-12-13
+
+### Añadido
+- Rediseño visual de la TUI: encabezado con logotipo, versión, usuario real, conexión y directorio de trabajo; navegación lateral agrupada en EXPLORAR, CREAR, ACTIVIDAD y CUENTA; panel principal, panel de vista previa y pie contextual.
+- Diseños adaptables grande, mediano y pequeño, con reajuste en vivo, limpieza de imágenes, conservación de la selección y confirmación de operaciones destructivas.
+- Redibujado diferencial por líneas para evitar parpadeo y reducir escrituras cuando solo cambia una parte de la pantalla.
+- Comandos `wattpad terminal doctor`, `terminal images`, `terminal setup`, `terminal reset` con valores obtenidos de comprobaciones reales.
+- Sonda gráfica activa (XTSMGRAPHICS y Kitty) y lectura de la versión AppX instalada de Windows Terminal; si no hay respuesta no se asume soporte.
+- Configuración de terminal propia en `~/.wattpad/config/terminal.json` y perfil opcional y reversible de Windows Terminal mediante fragmento JSON.
+- Estados de UTF-8, color de 24 bits, TTY, decodificador, códecs y caché en el diagnóstico.
+- Portadas reales de Wattpad en los resultados de búsqueda, en los detalles de la historia y en una vista previa ampliada, además del avatar del autor cuando la API lo devuelve.
+- Descarga asíncrona de imágenes con caché local en `~/.wattpad/cache/images`, tamaños CDN reducidos, límite de 5 MB, tiempo de espera de 10 segundos y validación por bytes mágicos.
+- Detección automática de imágenes inline: Kitty Graphics Protocol, iTerm2/WezTerm, SIXEL (Windows Terminal 1.22+) y fallback Unicode de media altura con color verdadero.
+- Apertura de la portada descargada con el visor predeterminado del sistema desde la vista previa (`O`).
+
+### Documentación
+- README con el nuevo diseño adaptable, atajos, comandos de terminal, protocolos compatibles, variable `WATTPAD_IMAGE_PROTOCOL` y comportamiento sin soporte gráfico.
+
+---
+
 ## [0.0.5] - 2026-12-11
 
 ### Añadido

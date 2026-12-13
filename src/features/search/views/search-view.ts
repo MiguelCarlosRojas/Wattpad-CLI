@@ -8,6 +8,9 @@ import { SessionManager } from '../../../auth/session/session-manager';
 import { COLORS } from '../../../shared/constants/colors.constants';
 import { truncate } from '../../../shared/utils/ansi';
 import { formatNumber } from '../../../shared/utils/string-utils';
+import { ImagePlacement } from '../../../shared/types/image.types';
+import { presentImage } from '../../images/image-presenter';
+import { composeSideBySide } from '../../../shared/utils/layout';
 
 export class SearchView implements ViewInterface {
   public id = 'search' as const;
@@ -21,13 +24,23 @@ export class SearchView implements ViewInterface {
   private showFilters = false;
   private filtersPanel = new SearchFiltersPanel();
   private focusMode: 'input' | 'results' | 'filters' = 'results';
+  private graphics: ImagePlacement[] = [];
 
   private onSelectStory: (story: SearchResultItem) => void;
   private onBack: () => void;
+  private onPreview: (story: SearchResultItem) => void;
+  private onUpdate: () => void;
 
-  constructor(onSelectStory: (story: SearchResultItem) => void, onBack: () => void) {
+  constructor(
+    onSelectStory: (story: SearchResultItem) => void,
+    onBack: () => void,
+    onPreview: (story: SearchResultItem) => void = () => {},
+    onUpdate: () => void = () => {},
+  ) {
     this.onSelectStory = onSelectStory;
     this.onBack = onBack;
+    this.onPreview = onPreview;
+    this.onUpdate = onUpdate;
   }
 
   public async init(): Promise<void> {
@@ -53,6 +66,7 @@ export class SearchView implements ViewInterface {
   }
 
   public render(width: number, height: number): string[] {
+    this.graphics = [];
     const lines: string[] = [];
     const user = SessionManager.getUsername();
 
@@ -83,10 +97,16 @@ export class SearchView implements ViewInterface {
       lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MUTED}Resultados (${this.results.length}):${COLORS.RESET}`);
       lines.push('');
 
-      // Mostrar hasta 6 resultados a la vez
+      // Mostrar hasta 5 resultados a la vez
       const pageSize = 5;
       const startIdx = Math.max(0, Math.min(this.selectedIndex - 2, this.results.length - pageSize));
       const visibleItems = this.results.slice(startIdx, startIdx + pageSize);
+
+      // La portada real se muestra en el margen izquierdo del elemento
+      // seleccionado. Todos los elementos reservan el mismo margen para que el
+      // texto no salte al navegar con las flechas.
+      const useThumbnails = width >= 76 && !this.showFilters;
+      const gutter = 10;
 
       visibleItems.forEach((item, idx) => {
         const actualIdx = startIdx + idx;
@@ -94,10 +114,31 @@ export class SearchView implements ViewInterface {
         const pointer = isSelected ? `${COLORS.ORANGE}❯${COLORS.RESET} ` : '  ';
         const titleStyle = isSelected ? `${COLORS.BOLD}${COLORS.ORANGE}` : COLORS.TEXT_MAIN;
 
-        lines.push(`  ${pointer}${titleStyle}${item.title}${COLORS.RESET}`);
-        lines.push(`      ${COLORS.TEXT_MUTED}Autor:${COLORS.RESET} ${item.authorName} (@${item.authorUsername})   ${COLORS.TEXT_MUTED}Género:${COLORS.RESET} ${item.genre} · ${item.statusLabel}`);
-        lines.push(`      ${COLORS.TEXT_DIM}Lecturas: ${formatNumber(item.reads)} · Votos: ${formatNumber(item.votes)} · Partes: ${item.chaptersCount}${COLORS.RESET}`);
-        lines.push(`      ${COLORS.TEXT_DIM}${truncate(item.description, width - 10)}${COLORS.RESET}`);
+        const itemLines = [
+          `${pointer}${titleStyle}${item.title}${COLORS.RESET}`,
+          `    ${COLORS.TEXT_MUTED}Autor:${COLORS.RESET} ${item.authorName} (@${item.authorUsername})   ${COLORS.TEXT_MUTED}Género:${COLORS.RESET} ${item.genre} · ${item.statusLabel}`,
+          `    ${COLORS.TEXT_DIM}Lecturas: ${formatNumber(item.reads)} · Votos: ${formatNumber(item.votes)} · Partes: ${item.chaptersCount}${COLORS.RESET}`,
+          `    ${COLORS.TEXT_DIM}${truncate(item.description, Math.max(10, width - 18))}${COLORS.RESET}`,
+        ];
+
+        if (!useThumbnails) {
+          lines.push(...itemLines.map((line) => `  ${line}`), '');
+          return;
+        }
+
+        if (isSelected && item.coverUrl) {
+          const block = presentImage(item.coverUrl, { columns: gutter, rows: 4 }, { onReady: this.onUpdate });
+          const blockStart = lines.length;
+          const left = block.lines.map((line) => `  ${line}`);
+          lines.push(...composeSideBySide(left, gutter + 2, itemLines, 2));
+          if (block.placement) {
+            this.graphics.push({ ...block.placement, row: blockStart, column: 2 });
+          }
+        } else {
+          const number = String(actualIdx + 1).padStart(2, ' ');
+          const left = [`  ${COLORS.TEXT_DIM}${number.padEnd(gutter, ' ')}${COLORS.RESET}`];
+          lines.push(...composeSideBySide(left, gutter + 2, itemLines, 2));
+        }
         lines.push('');
       });
     }
@@ -108,8 +149,12 @@ export class SearchView implements ViewInterface {
       lines.push('');
     }
 
-    lines.push(...FooterComponent.render(['↑↓ Navegar', '←→ Página', 'Enter Ver novela', 'R Actualizar', 'Tab Filtros/Buscar', 'Esc Volver'], width));
+    lines.push(...FooterComponent.render(['↑↓ Navegar', '←→ Página', 'Enter Ver novela', 'V Portada', 'R Actualizar', 'Tab Filtros/Buscar', 'Esc Volver'], width));
     return lines;
+  }
+
+  public getGraphics(): ImagePlacement[] {
+    return this.graphics;
   }
 
   public async handleKey(event: KeyPressEvent): Promise<void> {
@@ -162,6 +207,11 @@ export class SearchView implements ViewInterface {
     }
 
     if (this.focusMode === 'results') {
+      if ((event.key.toLowerCase() === 'v' || event.key.toLowerCase() === 'p') && !event.ctrl) {
+        const item = this.results[this.selectedIndex];
+        if (item) this.onPreview(item);
+        return;
+      }
       if (event.key === 'up') {
         if (this.results.length > 0) {
           this.selectedIndex = (this.selectedIndex - 1 + this.results.length) % this.results.length;

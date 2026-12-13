@@ -2,6 +2,8 @@
  * Tipos de datos para el sistema de navegación universal y vistas
  */
 
+import { ImagePlacement } from './image.types';
+
 export type ScreenId =
   | 'welcome'
   | 'login'
@@ -22,7 +24,8 @@ export type ScreenId =
   | 'my-stories'
   | 'story-manage'
   | 'chapters'
-  | 'chapter-editor';
+  | 'chapter-editor'
+  | 'image-preview';
 
 export interface KeyPressEvent {
   key: string;
@@ -48,4 +51,6 @@ export interface ViewInterface {
   handleKey(event: KeyPressEvent): Promise<boolean | void> | boolean | void;
   onEnter?(params?: any): Promise<void> | void;
   onLeave?(): Promise<void> | void;
+  /** Imágenes que la vista desea dibujar tras el texto del último `render`. */
+  getGraphics?(): ImagePlacement[];
 }

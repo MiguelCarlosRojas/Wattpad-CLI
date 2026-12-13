@@ -63,6 +63,7 @@ export class WattpadApiClient {
       return {
         id, title: typeof raw.title === 'string' ? raw.title : '(Sin título)',
         authorUsername: raw.user?.username || '', authorName: raw.user?.name || raw.user?.username || '',
+        authorAvatarUrl: typeof raw.user?.avatar === 'string' ? raw.user.avatar : undefined,
         description: raw.description || '', coverUrl: raw.cover || undefined,
         genre: this.categoryLabel(raw.categories),
         status: completed ? 'completed' : 'ongoing', statusLabel: completed ? 'Completa' : 'En curso',
@@ -107,7 +108,7 @@ export class WattpadApiClient {
 
   public static async getStoryDetailsResult(storyId: string, session?: UserSession | null): Promise<ApiResult<WattpadStoryDetails>> {
     if (!/^\d+$/.test(storyId)) return { success: false, kind: 'unexpected', error: 'El identificador de Wattpad no es válido.' };
-    const fields = 'id,title,description,cover,user(name,username),parts(id,title,url,modifyDate,createDate,length,draft,readCount,voteCount,commentCount),categories,tags,readCount,voteCount,commentCount,completed,mature';
+    const fields = 'id,title,description,cover,user(name,username,avatar),parts(id,title,url,modifyDate,createDate,length,draft,readCount,voteCount,commentCount),categories,tags,readCount,voteCount,commentCount,completed,mature';
     const url = `${env.WATTPAD_API_BASE_URL}/stories/${encodeURIComponent(storyId)}?fields=${fields}`;
     const result = await this.requestJson<Record<string, unknown>>('story-details', url, session);
     if (!result.success) return result;
@@ -121,6 +122,7 @@ export class WattpadApiClient {
       coverUrl: typeof raw.cover === 'string' ? raw.cover : undefined,
       authorUsername: typeof raw.user?.username === 'string' ? raw.user.username : '',
       authorDisplayName: typeof raw.user?.name === 'string' ? raw.user.name : '',
+      authorAvatarUrl: typeof raw.user?.avatar === 'string' ? raw.user.avatar : undefined,
       categories: Array.isArray(raw.categories) ? raw.categories.map(String) : [],
       tags: Array.isArray(raw.tags) ? raw.tags.filter((tag: unknown): tag is string => typeof tag === 'string') : [],
       completed: typeof raw.completed === 'boolean' ? raw.completed : undefined,

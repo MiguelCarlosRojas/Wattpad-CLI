@@ -4,6 +4,9 @@ import { WattpadApiClient } from '../wattpad/wattpad-api';
 import { env } from '../../shared/config/env.config';
 import { LocalStore } from '../persistence/local-store';
 import { UpdateService } from '../update/update-service';
+import { getTerminalGraphics } from '../../platform/terminal/graphics/terminal-capabilities';
+import { buildTerminalReport } from '../../platform/terminal/diagnostics/terminal-diagnostics';
+import { ImageDiskCache } from '../images/image-cache';
 
 export type DoctorStatus = 'OK' | 'PARTIAL' | 'UNAVAILABLE' | 'UNSUPPORTED' | 'NOT_CHECKED';
 
@@ -23,10 +26,32 @@ function report(label: string, status: DoctorStatus, detail = ''): void {
   console.log(`  ${STATUS_ICON[status]} ${padded} ${status.padEnd(12, ' ')}${detail ? ` — ${detail}` : ''}`);
 }
 
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export async function runDoctor(): Promise<void> {
   console.log(`\n  ${APP_CONSTANTS.NAME} — DIAGNÓSTICO HONESTO\n`);
   report('Versión', 'OK', `v${APP_CONSTANTS.VERSION}`);
   report('Runtime', 'OK', `Bun ${Bun.version}`);
+
+  const terminal = await buildTerminalReport({ probe: process.stdin.isTTY === true, probeTimeoutMs: 300 });
+  report('Terminal', 'OK', `${terminal.terminalName} · TTY ${terminal.isTTY ? 'sí' : 'no'} · ${terminal.columns}×${terminal.rows}`);
+  report('UTF-8', terminal.utf8.value ? 'OK' : terminal.utf8.value === false ? 'UNAVAILABLE' : 'PARTIAL',
+    terminal.utf8.value === null ? terminal.utf8.detail : `${terminal.utf8.detail} (${terminal.utf8.source})`);
+  report('Color de 24 bits', terminal.truecolor.value ? 'OK' : terminal.truecolor.value === false ? 'PARTIAL' : 'NOT_CHECKED',
+    terminal.truecolor.value === null ? `sin declaración verificable (${terminal.truecolor.source})` : `fuente: ${terminal.truecolor.source}`);
+  if (terminal.windowsTerminal.detected) {
+    report('Windows Terminal', terminal.windowsTerminal.version ? 'OK' : 'PARTIAL',
+      terminal.windowsTerminal.version ? `versión instalada ${terminal.windowsTerminal.version}` : 'no se pudo leer la versión AppX instalada');
+  }
+  if (terminal.probe.sixel !== 'skipped') {
+    report('Sonda gráfica', terminal.probe.sixel === 'supported' ? 'OK' : terminal.probe.sixel === 'unsupported' ? 'UNAVAILABLE' : 'PARTIAL',
+      `SIXEL ${terminal.probe.sixel}; Kitty ${terminal.probe.kitty} · ${terminal.probe.detail}`);
+  }
 
   let localStories = 0;
   let localChapters = 0;
@@ -43,6 +68,42 @@ export async function runDoctor(): Promise<void> {
     storageOk ? `${localStories} manuscritos, ${localChapters} capítulos locales` : 'no se pudo leer ~/.wattpad');
   report('Manuscritos locales', storageOk ? 'OK' : 'UNAVAILABLE',
     storageOk ? `${localStories} historias y ${localChapters} capítulos disponibles sin conexión` : 'almacenamiento local ilegible');
+
+  // Capacidades para mostrar portadas y avatares reales de Wattpad
+  const graphics = getTerminalGraphics();
+  const probeConfirmedSixel = terminal.probe.sixel === 'supported' && graphics.canDecodePixels;
+  const effectiveProtocol = probeConfirmedSixel ? 'sixel' : graphics.protocol;
+  const imagesAvailable = probeConfirmedSixel || graphics.supportsInlineImages;
+  const graphicsStatus: DoctorStatus = imagesAvailable
+    ? 'OK'
+    : effectiveProtocol === 'unicode'
+      ? 'PARTIAL'
+      : 'UNSUPPORTED';
+  const protocolLabel = imagesAvailable
+    ? effectiveProtocol.toUpperCase()
+    : effectiveProtocol === 'unicode' ? 'Unicode/ANSI' : 'ninguno';
+  const graphicsReason = probeConfirmedSixel
+    ? 'la sonda del terminal confirmó SIXEL'
+    : graphics.reason;
+  report('Imágenes del terminal', graphicsStatus, `${protocolLabel} · ${graphicsReason}`);
+
+  if (!graphics.canDecodePixels) {
+    report('Decodificador de imágenes', 'UNSUPPORTED',
+      'Bun.Image no está disponible en este runtime; las portadas solo pueden abrirse con el visor del sistema');
+  } else {
+    report('Decodificador de imágenes', 'OK', 'Bun.Image puede decodificar y redimensionar portadas PNG/JPEG/WebP');
+  }
+
+  try {
+    const cache = new ImageDiskCache();
+    const stats = cache.stats();
+    report('Caché de imágenes', 'OK',
+      stats.entries === 0
+        ? `vacía en ${stats.root}`
+        : `${stats.entries} ${stats.entries === 1 ? 'imagen' : 'imágenes'} · ${formatBytes(stats.bytes)} en ${stats.root}`);
+  } catch {
+    report('Caché de imágenes', 'UNAVAILABLE', 'no se pudo leer ~/.wattpad/cache/images');
+  }
 
   const authenticated = await SessionManager.init();
   const session = SessionManager.getSession();

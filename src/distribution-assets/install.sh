@@ -71,3 +71,4 @@ chmod +x "$HOME/.local/bin/wattpad"
 "$HOME/.local/bin/wattpad" --version
 rm -rf "$backup"
 echo "Wattpad CLI v${version} instalado. Asegura que ~/.local/bin esté en PATH."
+echo "Para comprobar gráficos y protocolos: wattpad terminal doctor"

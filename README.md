@@ -1,4 +1,4 @@
-# Wattpad CLI v0.0.5
+# Wattpad CLI v0.0.6
 
 Terminal app for Wattpad search, account sign-in, library and publication views, public activity counts, and local story and chapter manuscripts.
 
@@ -25,26 +25,27 @@ wattpad
 wattpad --version
 wattpad --help
 wattpad doctor
+wattpad terminal doctor
+wattpad terminal images
+wattpad terminal setup
+wattpad terminal reset
 wattpad /update
 ```
 
-The interactive menu contains:
+The interactive dashboard groups navigation into **EXPLORAR** (Buscar novelas, Biblioteca), **CREAR** (Mis historias, Crear historia), **ACTIVIDAD** (Notificaciones, Actualizaciones) and **CUENTA** (Mi perfil, Configuración, Cerrar sesión). The private Wattpad inbox is not shown because Wattpad retired it; the CLI never pretends to read private messages.
 
-1. Buscar novelas.
-2. Comentarios y actividad.
-3. Notificaciones.
-4. Biblioteca.
-5. Mis historias.
-6. Crear historia.
-7. Mi perfil.
-8. Configuración.
-9. Actualizaciones.
-10. Cerrar sesión.
+The layout adapts to the real terminal size:
+
+- **Large** (108×30 or more): grouped sidebar, main panel and preview panel.
+- **Medium**: sidebar and main panel.
+- **Small**: a single compact column with the full navigation and the selected description.
+
+The header always shows the logo, version, signed-in user, connection state and working directory. `↑↓` moves, `←→`/`Tab` changes section, `Enter` opens, `Esc` returns, `?` shows help, `Ctrl+R` refreshes local data, `Ctrl+P` opens the command palette and `Ctrl+C` exits. Contextual keys (`V`, `P`, `R`, `O`, `W`) only act where they make sense. Destructive actions ask for confirmation, and the selection is restored after returning from another screen.
 
 ## What each section does
 
 - **Buscar novelas** uses Wattpad's JSON search response with pagination, story details and chapter reading.
-- **Comentarios y actividad** shows real public comment counts for published stories and chapters, plus chapter dates and the official chapter link. Comment text is read on Wattpad; the CLI does not download or imitate private messages.
+- **Actividad pública** (dentro del detalle de una historia) shows real public comment counts for published stories and chapters, plus chapter dates and the official chapter link. Comment text is read on Wattpad; the CLI does not download or imitate private messages and has no private inbox section.
 - **Notificaciones** is a browser handoff to `https://www.wattpad.com/notifications`. There is no authorized, verified notification reader in the CLI, so no 404 is shown as an empty list.
 - **Biblioteca** reads the username-keyed Wattpad library route. An empty response is reported as an empty library only after a successful JSON response; a failed request is reported as unavailable and the local cache is not substituted.
 - **Mis historias** combines `/users/{username}/stories` with local manuscripts, shows real identifiers, dates, chapters and counters, paginates remote publications, and distinguishes published works from local manuscripts.
@@ -52,6 +53,41 @@ The interactive menu contains:
 - **Mi perfil** displays only fields returned by Wattpad or already validated in the session.
 - **Configuración** stores local preferences such as the autosave interval and default language.
 - **Actualizaciones** checks GitHub Releases and points to `wattpad /update` for the verified SHA-256 installation flow.
+
+## Covers and images
+
+Search results, story details, the enlarged preview and the optional author avatar use only the image URLs that Wattpad returns for that story or profile. The CLI never generates placeholder covers, never substitutes another story's cover and never downloads from third-party hosts.
+
+- Downloads happen in the background: navigation keys keep working while a cover loads. The image slot keeps its size, so the layout does not jump.
+- Covers are requested at the smallest usable Wattpad CDN variant (256 to 1024 px), capped at 5 MB and 10 seconds per request.
+- Downloaded files are cached under `%USERPROFILE%\.wattpad\cache\images\` on Windows (`~/.wattpad/cache/images/` elsewhere), keyed by URL hash, and reused for 14 days and when the network fails.
+- The terminal protocol is detected automatically from real signals: Kitty, iTerm2/WezTerm, SIXEL (xterm, foot, mlterm and Windows Terminal 1.22+) and a Unicode half-block fallback with true color.
+- On Windows Terminal, `wattpad terminal doctor` reads the installed AppX version and sends DA1/XTSMGRAPHICS/Kitty probes to the emulator. If DA1 reports SIXEL (parameter 4) or XTSMGRAPHICS succeeds, SIXEL is enabled; if the terminal denies or stays silent, support is not assumed and Unicode is used.
+- When no inline protocol is confirmed, the Unicode fallback is used. Press `O` in the preview to open the downloaded file with the system image viewer.
+- In Search, the selected result shows its cover in the left margin and `V` (or `P`) opens the enlarged preview. In Story details, `V` or the "Ver portada ampliada" action does the same.
+
+Override the detection when needed:
+
+```powershell
+$env:WATTPAD_IMAGE_PROTOCOL = "sixel"   # auto | sixel | kitty | iterm2 | unicode | off
+```
+
+Detection is conservative: SIXEL is never emitted unless the terminal identifies itself or an explicit override is set. On Windows Terminal versions without a reported version, the CLI uses Unicode and `doctor` suggests the override.
+
+## Terminal commands
+
+```powershell
+wattpad terminal doctor      # TTY, UTF-8, 24-bit color, protocol, decoders, probe and cache
+wattpad terminal images      # image status and guidance
+wattpad terminal setup       # choose and persist a protocol
+wattpad terminal setup --protocol=sixel
+wattpad terminal setup --write-wt-fragment    # optional reversible Windows Terminal profile
+wattpad terminal setup --remove-wt-fragment
+wattpad terminal reset       # removes only Wattpad CLI terminal preferences
+wattpad terminal reset --cache --yes          # also clears the image cache
+```
+
+`terminal setup` writes only `%USERPROFILE%\.wattpad\config\terminal.json`. The optional Windows Terminal profile is a JSON fragment under `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\WattpadCLI\`; it never edits `settings.json`, never deletes profiles or color schemes, and can be removed with one command. No administrator rights and no Windows Terminal Preview installation are required. The CLI runs without Windows Terminal and falls back to Unicode with recommendations.
 
 ## Platform limits
 
@@ -68,7 +104,7 @@ Browser sign-in opens an isolated visible Chrome, Edge or Brave window. After Wa
 
 ## Doctor
 
-`wattpad doctor` checks version, runtime, local storage, authentication, profile, search, pagination, publications, chapters, library, comments, notifications, local manuscripts and updates. Each line uses one of these states:
+`wattpad doctor` checks version, runtime, terminal identity, TTY, UTF-8, 24-bit color, Windows Terminal version, the SIXEL probe, local storage, authentication, profile, search, pagination, publications, chapters, library, comments, notifications, local manuscripts, image support, the image cache and updates. Each line uses one of these states:
 
 - `OK`: the check succeeded with real data.
 - `PARTIAL`: the service responded but some data was not exposed.

@@ -67,6 +67,8 @@ export interface WattpadStoryDetails {
   coverUrl?: string;
   authorUsername: string;
   authorDisplayName: string;
+  /** Avatar real del autor cuando Wattpad lo incluye en la respuesta. */
+  authorAvatarUrl?: string;
   categories: string[];
   tags: string[];
   language?: string;

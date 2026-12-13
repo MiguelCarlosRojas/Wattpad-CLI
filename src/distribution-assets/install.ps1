@@ -94,6 +94,7 @@ try {
   if (Test-Path -LiteralPath $Backup) { Remove-Item -LiteralPath $Backup -Recurse -Force }
   Write-Host "Wattpad CLI v__VERSION__ instalado en $App"
   Write-Host 'Abre una nueva terminal y ejecuta: wattpad'
+  Write-Host 'Para comprobar gráficos y protocolos: wattpad terminal doctor'
 } catch {
   if (Test-Path -LiteralPath $Backup) {
     if (Test-Path -LiteralPath $App) { Remove-Item -LiteralPath $App -Recurse -Force }

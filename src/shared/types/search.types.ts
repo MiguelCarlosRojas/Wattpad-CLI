@@ -16,6 +16,8 @@ export interface SearchResultItem {
   title: string;
   authorUsername: string;
   authorName: string;
+  /** Avatar real del autor cuando Wattpad lo incluye en la respuesta. */
+  authorAvatarUrl?: string;
   description: string;
   coverUrl?: string;
   genre: string;
