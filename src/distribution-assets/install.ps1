@@ -54,9 +54,11 @@ UPDATE_CHECK_INTERVAL_HOURS=12
 }
 try {
   Invoke-WebRequest -UseBasicParsing "$Release/$Archive" -OutFile $Zip
-  $Checksums = Invoke-RestMethod -Uri "$Release/SHA256SUMS.txt"
+  $ChecksumFile = Join-Path $env:TEMP ($Archive + '.sha256')
+  Invoke-WebRequest -UseBasicParsing "$Release/SHA256SUMS.txt" -OutFile $ChecksumFile
+  $Checksums = [IO.File]::ReadAllText($ChecksumFile)
   $EscapedArchive = [regex]::Escape($Archive)
-  $Match = [regex]::Match($Checksums, "(?m)^([a-fA-F0-9]{64})\s+\*?$EscapedArchive$")
+  $Match = [regex]::Match($Checksums, "(?m)^([a-fA-F0-9]{64})\s+\*?$EscapedArchive[ \t\r]*$")
   if (-not $Match.Success) { throw 'No se encontró el SHA-256 del paquete en SHA256SUMS.txt.' }
   $Expected = $Match.Groups[1].Value.ToLowerInvariant()
   $Actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Zip).Hash.ToLowerInvariant()
