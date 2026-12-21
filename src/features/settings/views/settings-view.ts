@@ -2,10 +2,11 @@ import { ViewInterface, KeyPressEvent } from '../../../shared/types/navigation.t
 import { HeaderComponent } from '../../../platform/terminal/components/header';
 import { FooterComponent } from '../../../platform/terminal/components/footer';
 import { SessionManager } from '../../../auth/session/session-manager';
-import { COLORS } from '../../../shared/constants/colors.constants';
+import { COLORS, selectionStyle } from '../../../shared/constants/colors.constants';
 import { LocalStore, CliSettings } from '../../../infrastructure/persistence/local-store';
 import { dataStateLine } from '../../../shared/constants/data-state.constants';
 import { FileManager } from '../../../infrastructure/filesystem/file-manager';
+import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
 
 export class SettingsView implements ViewInterface {
   public id = 'settings' as const;
@@ -45,12 +46,15 @@ export class SettingsView implements ViewInterface {
       ['Directorio de documentos', this.settings.documentsDir],
     ];
 
+    const activeStyle = selectionStyle();
     rows.forEach(([label, value], index) => {
       const selected = index === this.selectedIndex;
-      const pointer = selected ? `${COLORS.ORANGE}❯${COLORS.RESET} ` : '  ';
-      const labelColor = selected ? `${COLORS.BOLD}${COLORS.TEXT_MAIN}` : COLORS.TEXT_MUTED;
       const editable = index === 0 || index === 1 || index === 2 ? `${COLORS.TEXT_DIM}(← → cambia)${COLORS.RESET}` : `${COLORS.TEXT_DIM}(D editar)${COLORS.RESET}`;
-      lines.push(`  ${pointer}${labelColor}${label}:${COLORS.RESET} ${COLORS.TEXT_MAIN}${value}${COLORS.RESET}  ${editable}`);
+      if (selected) {
+        lines.push(`  ${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} ${label}: ${value} ${COLORS.RESET}  ${editable}`);
+      } else {
+        lines.push(`     ${COLORS.TEXT_MUTED}${label}:${COLORS.RESET} ${COLORS.TEXT_MAIN}${value}${COLORS.RESET}  ${editable}`);
+      }
       lines.push('');
     });
 
@@ -62,11 +66,10 @@ export class SettingsView implements ViewInterface {
       if (this.dirty) lines.push(`  ${COLORS.WARNING}Hay cambios sin guardar. Presiona S para guardarlos.${COLORS.RESET}`);
     }
 
-    while (lines.length < height - 2) lines.push('');
-    lines.push(...FooterComponent.render(this.editPath
+    const footer = FooterComponent.render(this.editPath
       ? ['Escribir ruta', 'Enter Guardar', 'Esc Cancelar']
-      : ['↑↓ Navegar', '←→ Cambiar', 'D Editar ruta', 'S Guardar', 'Esc Volver'], width));
-    return lines;
+      : ['↑↓ Navegar', '←→ Cambiar', 'D Editar ruta', 'S Guardar', 'Esc Volver'], width);
+    return fitLines([...fitLines(lines, Math.max(5, height - 1 - footer.length)), ...footer], Math.max(8, height - 1));
   }
 
   public handleKey(event: KeyPressEvent): void {
@@ -94,11 +97,11 @@ export class SettingsView implements ViewInterface {
       return;
     }
 
-    if (event.key === 'up') {
+    if (event.key === 'up' || event.key === 'wheel-up') {
       this.selectedIndex = (this.selectedIndex - 1 + this.fields.length) % this.fields.length;
       return;
     }
-    if (event.key === 'down') {
+    if (event.key === 'down' || event.key === 'wheel-down') {
       this.selectedIndex = (this.selectedIndex + 1) % this.fields.length;
       return;
     }

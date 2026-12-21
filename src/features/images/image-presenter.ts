@@ -9,6 +9,12 @@ export interface PresentedImageBlock {
   status: PresentedImageStatus;
   message?: string;
   sourcePath?: string;
+  resolvedUrl?: string;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  renderedWidth?: number;
+  renderedHeight?: number;
+  fromCache?: boolean;
 }
 
 /**
@@ -25,12 +31,15 @@ export function presentImage(
   const blank = Array.from({ length: height }, () => ' '.repeat(width));
 
   if (!url) {
-    return { lines: blank, status: 'empty', message: 'Sin portada asociada.' };
+    return { lines: blank, status: 'empty', message: 'Sin imagen asociada.' };
   }
 
   const visual = ImageService.get(url, { columns: width, rows: height }, options);
 
   if (visual.kind === 'graphics') {
+    const resLabel = visual.sourceWidth && visual.sourceHeight
+      ? ` (${visual.sourceWidth}×${visual.sourceHeight} px)`
+      : '';
     return {
       lines: blank,
       placement: {
@@ -41,14 +50,32 @@ export function presentImage(
       },
       status: 'graphics',
       sourcePath: visual.sourcePath,
-      message: visual.fromCache ? 'Imagen desde caché local' : 'Imagen descargada de Wattpad',
+      resolvedUrl: visual.resolvedUrl,
+      sourceWidth: visual.sourceWidth,
+      sourceHeight: visual.sourceHeight,
+      renderedWidth: visual.renderedWidth,
+      renderedHeight: visual.renderedHeight,
+      fromCache: visual.fromCache,
+      message: `${visual.fromCache ? 'Desde caché local' : 'Descargada de Wattpad'}${resLabel}`,
     };
   }
 
   if (visual.kind === 'unicode') {
     const lines = visual.lines.slice(0, height);
     while (lines.length < height) lines.push(' '.repeat(width));
-    return { lines, status: 'unicode', sourcePath: visual.sourcePath, message: visual.fromCache ? 'Imagen desde caché local' : 'Imagen descargada de Wattpad' };
+    const resLabel = visual.sourceWidth && visual.sourceHeight
+      ? ` (${visual.sourceWidth}×${visual.sourceHeight} px)`
+      : '';
+    return {
+      lines,
+      status: 'unicode',
+      sourcePath: visual.sourcePath,
+      resolvedUrl: visual.resolvedUrl,
+      sourceWidth: visual.sourceWidth,
+      sourceHeight: visual.sourceHeight,
+      fromCache: visual.fromCache,
+      message: `${visual.fromCache ? 'Desde caché local' : 'Descargada de Wattpad'}${resLabel}`,
+    };
   }
 
   return {
@@ -56,5 +83,6 @@ export function presentImage(
     status: visual.kind,
     message: visual.message,
     sourcePath: visual.sourcePath,
+    resolvedUrl: visual.resolvedUrl,
   };
 }

@@ -5,9 +5,10 @@ import { ChapterService } from '../chapter-service';
 import { HeaderComponent } from '../../../platform/terminal/components/header';
 import { FooterComponent } from '../../../platform/terminal/components/footer';
 import { SessionManager } from '../../../auth/session/session-manager';
-import { COLORS } from '../../../shared/constants/colors.constants';
+import { COLORS, selectionStyle } from '../../../shared/constants/colors.constants';
 import { formatDate } from '../../../shared/utils/string-utils';
 import { ManuscriptService } from '../../manuscripts/manuscript-service';
+import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
 
 export class ChapterListView implements ViewInterface {
   public id = 'chapters' as const;
@@ -57,43 +58,34 @@ export class ChapterListView implements ViewInterface {
       lines.push('  Enter restaura la copia seleccionada; Esc cancela.');
     }
 
-    if (this.statusMessage) {
-      lines.push(`  ${this.statusMessage}`);
-      lines.push('');
-    }
-
     if (this.chapters.length === 0) {
       lines.push(`  ${COLORS.TEXT_MUTED}Esta novela aún no tiene capítulos escritos.${COLORS.RESET}`);
       lines.push(`  ${COLORS.TEXT_DIM}Presiona "N" o Enter para redactar tu primer capítulo.${COLORS.RESET}`);
       lines.push('');
     } else {
+      const activeStyle = selectionStyle();
       this.chapters.forEach((ch, idx) => {
         const isSelected = idx === this.selectedIndex;
-        const pointer = isSelected ? `${COLORS.ORANGE}❯${COLORS.RESET} ` : '  ';
-        const titleStyle = isSelected ? `${COLORS.BOLD}${COLORS.ORANGE}` : COLORS.TEXT_MAIN;
-
         let statusBadge = `${COLORS.WARNING}Borrador${COLORS.RESET}`;
         if (ch.status === 'published') statusBadge = `${COLORS.SUCCESS}Publicado${COLORS.RESET}`;
         else if (ch.status === 'modified') statusBadge = `${COLORS.ORANGE}Modificado${COLORS.RESET}`;
 
         const paddedNum = String(ch.number).padStart(2, '0');
-        lines.push(`  ${pointer}${titleStyle}Capítulo ${paddedNum}: ${ch.title}${COLORS.RESET}   ${statusBadge}`);
+        if (isSelected) {
+          lines.push(`  ${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} Capítulo ${paddedNum}: ${ch.title} ${COLORS.RESET}   ${statusBadge}`);
+        } else {
+          lines.push(`     ${COLORS.TEXT_MAIN}Capítulo ${paddedNum}: ${ch.title}${COLORS.RESET}   ${statusBadge}`);
+        }
         lines.push(`      ${COLORS.TEXT_MUTED}${ch.wordsCount} palabras · ${ch.charsCount} caracteres · ${COLORS.TEXT_DIM}Modificado: ${formatDate(ch.updatedAt)}${COLORS.RESET}`);
         lines.push('');
       });
     }
 
-    const currentLines = lines.length;
-    const remaining = Math.max(1, height - currentLines - 4);
-    for (let i = 0; i < remaining; i++) {
-      lines.push('');
-    }
-
-    lines.push(...FooterComponent.render(this.importPath !== null
+    const footer = FooterComponent.render(this.importPath !== null
       ? ['Escribir ruta', 'Enter Importar', 'Esc Cancelar']
       : this.backupMode ? ['↑↓ Elegir versión', 'Enter Restaurar', 'Esc Cancelar']
-        : ['↑↓ Navegar', 'Enter Abrir y Editar', 'N Nuevo capítulo', 'I Importar documento', 'E Exportar', 'V Versiones', 'Esc Volver'], width));
-    return lines;
+        : ['↑↓ Navegar', 'Enter Abrir y Editar', 'N Nuevo capítulo', 'I Importar documento', 'E Exportar', 'V Versiones', 'Esc Volver'], width);
+    return fitLines([...fitLines(lines, Math.max(5, height - 1 - footer.length)), ...footer], Math.max(8, height - 1));
   }
 
   public handleKey(event: KeyPressEvent): void {
@@ -158,11 +150,11 @@ export class ChapterListView implements ViewInterface {
       return;
     }
 
-    if (event.key === 'up') {
+    if (event.key === 'up' || event.key === 'wheel-up') {
       if (this.chapters.length > 0) {
         this.selectedIndex = (this.selectedIndex - 1 + this.chapters.length) % this.chapters.length;
       }
-    } else if (event.key === 'down') {
+    } else if (event.key === 'down' || event.key === 'wheel-down') {
       if (this.chapters.length > 0) {
         this.selectedIndex = (this.selectedIndex + 1) % this.chapters.length;
       }

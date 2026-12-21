@@ -1,4 +1,4 @@
-import { COLORS } from '../../../shared/constants/colors.constants';
+import { COLORS, selectionStyle } from '../../../shared/constants/colors.constants';
 import { MenuItem } from '../../../shared/types/navigation.types';
 
 export interface MenuListOptions {
@@ -20,25 +20,25 @@ export class MenuListComponent {
 
     const lines: string[] = [];
     const margin = ' '.repeat(indent);
+    const activeStyle = selectionStyle();
 
     items.forEach((item, index) => {
       const isSelected = index === selectedIndex;
-      const pointer = isSelected ? `${COLORS.ORANGE}❯${COLORS.RESET} ` : '  ';
-      const labelColor = isSelected ? `${COLORS.BOLD}${COLORS.TEXT_MAIN}` : COLORS.TEXT_MUTED;
+      const badge = item.badge
+        ? `   ${item.badgeColor || COLORS.TEXT_DIM}${item.badge}${COLORS.RESET}`
+        : '';
 
-      let line = `${margin}${pointer}${labelColor}${item.label}${COLORS.RESET}`;
-
-      if (item.badge) {
-        const badgeColor = item.badgeColor || COLORS.TEXT_DIM;
-        line += `   ${badgeColor}${item.badge}${COLORS.RESET}`;
+      if (isSelected) {
+        const plainBadge = item.badge ? `   ${item.badge}` : '';
+        lines.push(`${margin}${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} ${item.label}${plainBadge} ${COLORS.RESET}`);
+      } else {
+        lines.push(`${margin}   ${COLORS.TEXT_MUTED}${item.label}${COLORS.RESET}${badge}`);
       }
 
-      lines.push(line);
-
       if (item.subtitle) {
-        const subColor = isSelected ? COLORS.TEXT_MUTED : COLORS.TEXT_DIM;
-        // Sangría uniforme debajo de la opción (margen + 4 espacios = columna de la descripción)
-        lines.push(`${margin}    ${subColor}${item.subtitle}${COLORS.RESET}`);
+        const subColor = isSelected ? COLORS.TEXT_MAIN : COLORS.TEXT_DIM;
+        // Sangría uniforme debajo de la opción
+        lines.push(`${margin}     ${subColor}${item.subtitle}${COLORS.RESET}`);
       }
 
       if (extraSpacing && index < items.length - 1) {

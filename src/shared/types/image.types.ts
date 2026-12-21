@@ -40,6 +40,11 @@ export interface ImageVisualGraphics {
   widthCells: number;
   heightCells: number;
   sourcePath?: string;
+  resolvedUrl?: string;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  renderedWidth?: number;
+  renderedHeight?: number;
   fromCache: boolean;
 }
 
@@ -47,6 +52,9 @@ export interface ImageVisualText {
   kind: 'unicode' | 'pending' | 'error';
   lines: string[];
   sourcePath?: string;
+  resolvedUrl?: string;
+  sourceWidth?: number;
+  sourceHeight?: number;
   message?: string;
   fromCache?: boolean;
 }

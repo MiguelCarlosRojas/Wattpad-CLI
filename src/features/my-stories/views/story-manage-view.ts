@@ -12,6 +12,7 @@ import { WattpadApiClient } from '../../../infrastructure/wattpad/wattpad-api';
 import { openExternalUrl } from '../../../platform/browser/open-external';
 import { DataState, dataStateLine } from '../../../shared/constants/data-state.constants';
 import { env } from '../../../shared/config/env.config';
+import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
 
 type ManageMode = 'menu' | 'info' | 'edit' | 'stats' | 'remote-chapters';
 
@@ -212,15 +213,14 @@ export class StoryManageView implements ViewInterface {
       }
     }
 
-    while (lines.length < height - 2) lines.push('');
-    lines.push(...FooterComponent.render(this.viewMode === 'remote-chapters'
+    const footer = FooterComponent.render(this.viewMode === 'remote-chapters'
       ? ['↑↓ Elegir capítulo', 'L Leer en CLI', 'Enter Abrir en Wattpad', 'O Ver historia', 'Esc Volver']
       : this.viewMode === 'menu'
         ? ['↑↓ Navegar', 'Enter Seleccionar', 'Esc Volver']
         : this.viewMode === 'edit'
           ? ['Tab Campo', 'Enter Guardar local', 'Esc Cancelar']
-          : ['Esc Volver'], width));
-    return lines;
+          : ['Esc Volver'], width);
+    return fitLines([...fitLines(lines, Math.max(5, height - 1 - footer.length)), ...footer], Math.max(8, height - 1));
   }
 
   public async handleKey(event: KeyPressEvent): Promise<void> {
@@ -255,8 +255,8 @@ export class StoryManageView implements ViewInterface {
         return;
       }
       const parts = this.details?.parts || [];
-      if (event.key === 'up' && parts.length) this.remoteChapterIndex = (this.remoteChapterIndex - 1 + parts.length) % parts.length;
-      else if (event.key === 'down' && parts.length) this.remoteChapterIndex = (this.remoteChapterIndex + 1) % parts.length;
+      if ((event.key === 'up' || event.key === 'wheel-up') && parts.length) this.remoteChapterIndex = (this.remoteChapterIndex - 1 + parts.length) % parts.length;
+      else if ((event.key === 'down' || event.key === 'wheel-down') && parts.length) this.remoteChapterIndex = (this.remoteChapterIndex + 1) % parts.length;
       else if (event.key.toLowerCase() === 'l') this.onReadStory(this.story);
       else if (event.key === 'enter') this.openChapter(parts[this.remoteChapterIndex]);
       else if (event.key.toLowerCase() === 'o') this.openStoryInBrowser();
@@ -275,9 +275,9 @@ export class StoryManageView implements ViewInterface {
       return;
     }
 
-    if (event.key === 'up') {
+    if (event.key === 'up' || event.key === 'wheel-up') {
       this.selectedIndex = (this.selectedIndex - 1 + this.items.length) % this.items.length;
-    } else if (event.key === 'down') {
+    } else if (event.key === 'down' || event.key === 'wheel-down') {
       this.selectedIndex = (this.selectedIndex + 1) % this.items.length;
     } else if (event.key === 'enter') {
       const selected = this.items[this.selectedIndex];

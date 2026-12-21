@@ -10,6 +10,7 @@ import { truncate } from '../../../shared/utils/ansi';
 import { openExternalUrl } from '../../../platform/browser/open-external';
 import { WattpadApiClient } from '../../../infrastructure/wattpad/wattpad-api';
 import { DataState, dataStateLine } from '../../../shared/constants/data-state.constants';
+import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
 
 /**
  * Comentarios y actividad pública.
@@ -169,11 +170,10 @@ export class InboxView implements ViewInterface {
       });
     }
 
-    while (lines.length < height - 2) lines.push('');
-    lines.push(...FooterComponent.render(this.mode === 'chapters'
+    const footer = FooterComponent.render(this.mode === 'chapters'
       ? ['↑↓ Elegir capítulo', 'Enter Abrir en Wattpad', 'O Abrir historia', 'Esc Volver']
-      : ['↑↓ Elegir historia', 'Enter Ver capítulos', 'O Abrir en Wattpad', 'R Actualizar', 'Esc Volver'], width));
-    return lines;
+      : ['↑↓ Elegir historia', 'Enter Ver capítulos', 'O Abrir en Wattpad', 'R Actualizar', 'Esc Volver'], width);
+    return fitLines([...fitLines(lines, Math.max(5, height - 1 - footer.length)), ...footer], Math.max(8, height - 1));
   }
 
   public async handleKey(event: KeyPressEvent): Promise<void> {
@@ -201,8 +201,8 @@ export class InboxView implements ViewInterface {
 
     if (this.mode === 'chapters' && this.details) {
       const parts = this.details.parts;
-      if (event.key === 'up' && parts.length) this.selectedChapter = (this.selectedChapter - 1 + parts.length) % parts.length;
-      else if (event.key === 'down' && parts.length) this.selectedChapter = (this.selectedChapter + 1) % parts.length;
+      if ((event.key === 'up' || event.key === 'wheel-up') && parts.length) this.selectedChapter = (this.selectedChapter - 1 + parts.length) % parts.length;
+      else if ((event.key === 'down' || event.key === 'wheel-down') && parts.length) this.selectedChapter = (this.selectedChapter + 1) % parts.length;
       else if (event.key === 'enter') {
         const story = this.stories[this.selectedStory];
         if (story) this.openChapterPage(story, parts[this.selectedChapter]);
@@ -212,8 +212,8 @@ export class InboxView implements ViewInterface {
       return;
     }
 
-    if (event.key === 'up' && this.stories.length) this.selectedStory = (this.selectedStory - 1 + this.stories.length) % this.stories.length;
-    else if (event.key === 'down' && this.stories.length) this.selectedStory = (this.selectedStory + 1) % this.stories.length;
+    if ((event.key === 'up' || event.key === 'wheel-up') && this.stories.length) this.selectedStory = (this.selectedStory - 1 + this.stories.length) % this.stories.length;
+    else if ((event.key === 'down' || event.key === 'wheel-down') && this.stories.length) this.selectedStory = (this.selectedStory + 1) % this.stories.length;
     else if (event.key === 'enter') {
       const story = this.stories[this.selectedStory];
       if (story) await this.loadChapters(story);

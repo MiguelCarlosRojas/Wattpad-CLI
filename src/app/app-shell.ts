@@ -42,6 +42,7 @@ export class AppShell {
   private renderPending: boolean = false;
   private updateNotice: UpdateCheckResult | null = null;
   private showUpdateNotes = false;
+  private transitionSeq = 0;
 
   private paletteCommands = [
     { label: '1. Buscar novelas', action: () => this.openSearch() },
@@ -114,6 +115,7 @@ export class AppShell {
 
   private handleViewTransition(): void {
     if (!this.isRunning) return;
+    this.transitionSeq += 1;
     const active = this.nav.getActiveView();
     if (active instanceof MainMenuView) active.refreshStats();
     AnsiRenderer.reset();
@@ -180,7 +182,7 @@ export class AppShell {
       return;
     }
 
-    if (event.key.toLowerCase() === 'u' && this.updateNotice?.updateAvailable) {
+    if (event.key.toLowerCase() === 'u' && !event.mouse && this.updateNotice?.updateAvailable) {
       this.showUpdateNotes = !this.showUpdateNotes;
       this.requestRender();
       return;
@@ -190,10 +192,10 @@ export class AppShell {
       if (event.key === 'escape') {
         this.isPaletteOpen = false;
         this.requestRender();
-      } else if (event.key === 'up') {
+      } else if (event.key === 'up' || event.key === 'wheel-up') {
         this.paletteIndex = (this.paletteIndex - 1 + this.paletteCommands.length) % this.paletteCommands.length;
         this.requestRender();
-      } else if (event.key === 'down') {
+      } else if (event.key === 'down' || event.key === 'wheel-down') {
         this.paletteIndex = (this.paletteIndex + 1) % this.paletteCommands.length;
         this.requestRender();
       } else if (event.key === 'enter') {
@@ -206,8 +208,12 @@ export class AppShell {
 
     const activeView = this.nav.getActiveView();
     if (activeView) {
+      const beforeTransition = this.transitionSeq;
       await activeView.handleKey(event);
-      this.requestRender();
+      // Si la vista disparó una transición de pantalla, ya se redibujó limpiamente.
+      if (this.transitionSeq === beforeTransition) {
+        this.requestRender();
+      }
     }
   };
 
@@ -301,7 +307,13 @@ export class AppShell {
       (story: SearchResultItem) => {
         this.nav.pushView(new StoryDetailView(
           story,
-          () => this.nav.pushView(new StoryReaderView(story.id, story.title, () => this.nav.popView())),
+          () => this.nav.pushView(new StoryReaderView(
+            story.id,
+            story.title,
+            () => this.nav.popView(),
+            () => this.requestRender(),
+            (payload) => this.openImagePreview(payload),
+          )),
           () => this.nav.popView(),
           (avatarUrl?: string) => openPreview(story, avatarUrl),
           () => this.requestRender(),
@@ -332,7 +344,11 @@ export class AppShell {
   }
 
   public openProfile(): void {
-    this.nav.pushView(new ProfileView(() => this.nav.popView()));
+    this.nav.pushView(new ProfileView(
+      () => this.nav.popView(),
+      () => this.requestRender(),
+      (payload) => this.openImagePreview(payload),
+    ));
   }
 
   public openSettings(): void {
@@ -376,7 +392,13 @@ export class AppShell {
       (st: StoryMetadata) => this.writeNewChapter(st),
       (st: StoryMetadata) => {
         if (!st.wattpadId) return;
-        this.nav.pushView(new StoryReaderView(st.wattpadId, st.title, () => this.nav.popView()));
+        this.nav.pushView(new StoryReaderView(
+          st.wattpadId,
+          st.title,
+          () => this.nav.popView(),
+          () => this.requestRender(),
+          (payload) => this.openImagePreview(payload),
+        ));
       },
       () => this.nav.popView()
     );

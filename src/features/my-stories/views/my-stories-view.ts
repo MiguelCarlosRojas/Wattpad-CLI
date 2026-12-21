@@ -4,10 +4,11 @@ import { StoryService } from '../story-service';
 import { HeaderComponent } from '../../../platform/terminal/components/header';
 import { FooterComponent } from '../../../platform/terminal/components/footer';
 import { SessionManager } from '../../../auth/session/session-manager';
-import { COLORS } from '../../../shared/constants/colors.constants';
+import { COLORS, selectionStyle } from '../../../shared/constants/colors.constants';
 import { formatDate, formatNumber } from '../../../shared/utils/string-utils';
 import { truncate } from '../../../shared/utils/ansi';
 import { DataState, dataStateLine } from '../../../shared/constants/data-state.constants';
+import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
 
 type StoryFilter = 'all' | 'published' | 'draft' | 'local' | 'modified';
 
@@ -109,26 +110,27 @@ export class MyStoriesView implements ViewInterface {
       }
       lines.push('');
     } else {
-      const pageSize = Math.max(1, Math.min(4, height - 18));
+      const pageSize = Math.max(1, Math.min(4, Math.floor(Math.max(6, height - 16) / 6)));
       const start = Math.max(0, Math.min(this.selectedIndex - Math.floor(pageSize / 2), filtered.length - pageSize));
+      const activeStyle = selectionStyle();
       filtered.slice(start, start + pageSize).forEach((story, index) => {
         const actualIndex = start + index;
         const isSelected = actualIndex === this.selectedIndex;
-        const pointer = isSelected ? `${COLORS.ORANGE}❯${COLORS.RESET} ` : '  ';
-        const titleStyle = isSelected ? `${COLORS.BOLD}${COLORS.ORANGE}` : COLORS.TEXT_MAIN;
-        lines.push(`  ${pointer}${titleStyle}${story.title}${COLORS.RESET}  ${this.sourceBadge(story)}`);
+        if (isSelected) {
+          lines.push(`  ${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} ${truncate(story.title, Math.max(16, width - 30))} ${COLORS.RESET}  ${this.sourceBadge(story)}`);
+        } else {
+          lines.push(`     ${COLORS.TEXT_MAIN}${truncate(story.title, Math.max(16, width - 30))}${COLORS.RESET}  ${this.sourceBadge(story)}`);
+        }
         lines.push(`      ${COLORS.TEXT_MUTED}Autor:${COLORS.RESET} ${story.authorDisplayName || story.authorUsername || 'sin dato'} (@${story.authorUsername || 'sin dato'}) · ${COLORS.TEXT_MUTED}Género:${COLORS.RESET} ${story.genre || 'sin dato'}`);
         lines.push(`      ${COLORS.TEXT_MUTED}Capítulos:${COLORS.RESET} ${story.totalChapters} · ${COLORS.TEXT_MUTED}Lecturas:${COLORS.RESET} ${formatNumber(story.reads)} · ${COLORS.TEXT_MUTED}Votos:${COLORS.RESET} ${formatNumber(story.votes)} · ${COLORS.TEXT_MUTED}Comentarios:${COLORS.RESET} ${formatNumber(story.comments)}`);
         lines.push(`      ${COLORS.TEXT_DIM}ID: ${story.wattpadId || story.id} · Creada: ${story.createdAt ? formatDate(story.createdAt) : 'sin fecha'} · Actualizada: ${story.updatedAt ? formatDate(story.updatedAt) : 'sin fecha'}${COLORS.RESET}`);
-        if (story.description) lines.push(`      ${COLORS.TEXT_DIM}${truncate(story.description, width - 10)}${COLORS.RESET}`);
-        if (story.coverUrl) lines.push(`      ${COLORS.TEXT_DIM}Portada: ${story.coverUrl}${COLORS.RESET}`);
+        if (story.description) lines.push(`      ${COLORS.TEXT_DIM}${truncate(story.description.replace(/\s+/g, ' '), Math.max(16, width - 10))}${COLORS.RESET}`);
         lines.push('');
       });
     }
 
-    while (lines.length < height - 2) lines.push('');
-    lines.push(...FooterComponent.render(['↑↓ Navegar', 'Enter Administrar', 'R Actualizar', 'M Cargar más', 'Tab Filtro', 'Esc Volver'], width));
-    return lines;
+    const footer = FooterComponent.render(['↑↓ Navegar', 'Enter Administrar', 'R Actualizar', 'M Cargar más', 'Tab Filtro', 'Esc Volver'], width);
+    return fitLines([...fitLines(lines, Math.max(5, height - 1 - footer.length)), ...footer], Math.max(8, height - 1));
   }
 
   public async handleKey(event: KeyPressEvent): Promise<void> {
@@ -160,9 +162,9 @@ export class MyStoriesView implements ViewInterface {
 
     const filtered = this.getFilteredStories();
 
-    if (event.key === 'up') {
+    if (event.key === 'up' || event.key === 'wheel-up') {
       if (filtered.length > 0) this.selectedIndex = (this.selectedIndex - 1 + filtered.length) % filtered.length;
-    } else if (event.key === 'down') {
+    } else if (event.key === 'down' || event.key === 'wheel-down') {
       if (filtered.length > 0) this.selectedIndex = (this.selectedIndex + 1) % filtered.length;
     } else if (event.key === 'enter') {
       const selected = filtered[this.selectedIndex];

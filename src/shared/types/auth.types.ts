@@ -25,6 +25,8 @@ export interface WattpadUserProfile {
   username: string;
   displayName: string;
   avatarUrl?: string;
+  /** Imagen de fondo/portada de perfil cuando Wattpad la devuelve. */
+  backgroundUrl?: string;
   description?: string;
   followers?: number;
   following?: number;

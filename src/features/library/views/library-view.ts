@@ -4,9 +4,11 @@ import { LibraryService } from '../library-service';
 import { HeaderComponent } from '../../../platform/terminal/components/header';
 import { FooterComponent } from '../../../platform/terminal/components/footer';
 import { SessionManager } from '../../../auth/session/session-manager';
-import { COLORS } from '../../../shared/constants/colors.constants';
+import { COLORS, selectionStyle } from '../../../shared/constants/colors.constants';
 import { formatDate } from '../../../shared/utils/string-utils';
 import { DataState, dataStateLine } from '../../../shared/constants/data-state.constants';
+import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
+import { truncate } from '../../../shared/utils/ansi';
 
 export class LibraryView implements ViewInterface {
   public id = 'library' as const;
@@ -101,25 +103,27 @@ export class LibraryView implements ViewInterface {
       }
       lines.push('');
     } else {
-      const pageSize = Math.max(1, Math.min(5, height - 18));
+      const pageSize = Math.max(1, Math.min(6, Math.floor(Math.max(5, height - 16) / 5)));
       const start = Math.max(0, Math.min(this.selectedIndex - Math.floor(pageSize / 2), filtered.length - pageSize));
+      const activeStyle = selectionStyle();
       filtered.slice(start, start + pageSize).forEach((item, index) => {
         const actualIndex = start + index;
         const isSelected = actualIndex === this.selectedIndex && !this.isSearching;
-        const pointer = isSelected ? `${COLORS.ORANGE}❯${COLORS.RESET} ` : '  ';
-        const titleColor = isSelected ? `${COLORS.BOLD}${COLORS.ORANGE}` : COLORS.TEXT_MAIN;
-        lines.push(`  ${pointer}${titleColor}${item.title}${COLORS.RESET}`);
+        if (isSelected) {
+          lines.push(`  ${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} ${truncate(item.title, Math.max(16, width - 10))} ${COLORS.RESET}`);
+        } else {
+          lines.push(`     ${COLORS.TEXT_MAIN}${truncate(item.title, Math.max(16, width - 10))}${COLORS.RESET}`);
+        }
         lines.push(`      ${COLORS.TEXT_MUTED}Autor:${COLORS.RESET} @${item.authorUsername} · ${COLORS.TEXT_MUTED}Género:${COLORS.RESET} ${item.genre || 'sin dato'} · ${item.chaptersCount} partes`);
         lines.push(`      ${COLORS.TEXT_DIM}Actualizada: ${item.lastUpdated ? formatDate(item.lastUpdated) : 'sin fecha'} · ID: ${item.storyId}${COLORS.RESET}`);
-        lines.push(`      ${COLORS.TEXT_DIM}${item.description ? item.description.slice(0, Math.max(20, width - 12)) : 'Sin descripción'}${COLORS.RESET}`);
+        lines.push(`      ${COLORS.TEXT_DIM}${truncate((item.description || 'Sin descripción').replace(/\s+/g, ' '), Math.max(20, width - 12))}${COLORS.RESET}`);
         lines.push('');
       });
       if (this.hasMore) lines.push(`  ${COLORS.TEXT_DIM}Hay más historias disponibles. Presiona M para cargar la siguiente página.${COLORS.RESET}`);
     }
 
-    while (lines.length < height - 2) lines.push('');
-    lines.push(...FooterComponent.render(['↑↓ Navegar', 'R Actualizar', 'M Cargar más', 'Tab Orden', 'D Quitar caché local', 'Esc Volver'], width));
-    return lines;
+    const footer = FooterComponent.render(['↑↓ Navegar', 'R Actualizar', 'M Cargar más', 'Tab Orden', 'D Quitar caché local', 'Esc Volver'], width);
+    return fitLines([...fitLines(lines, Math.max(5, height - 1 - footer.length)), ...footer], Math.max(8, height - 1));
   }
 
   public async handleKey(event: KeyPressEvent): Promise<void> {
@@ -165,9 +169,9 @@ export class LibraryView implements ViewInterface {
 
     const filtered = this.getFilteredItems();
 
-    if (event.key === 'up') {
+    if (event.key === 'up' || event.key === 'wheel-up') {
       if (filtered.length > 0) this.selectedIndex = (this.selectedIndex - 1 + filtered.length) % filtered.length;
-    } else if (event.key === 'down') {
+    } else if (event.key === 'down' || event.key === 'wheel-down') {
       if (filtered.length > 0) this.selectedIndex = (this.selectedIndex + 1) % filtered.length;
     } else if (event.key.toLowerCase() === 'd') {
       const item = filtered[this.selectedIndex];

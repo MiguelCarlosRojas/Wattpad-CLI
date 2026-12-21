@@ -231,7 +231,7 @@ export class WattpadApiClient {
    */
   public static async getProfile(username: string, session?: UserSession, identityId?: string): Promise<WattpadUserProfile | null> {
     try {
-      const url = `${env.WATTPAD_API_BASE_URL}/users/${encodeURIComponent(username)}?fields=id,username,name,description,avatar,numFollowers,numFollowing,numStoriesPublished,verified`;
+      const url = `${env.WATTPAD_API_BASE_URL}/users/${encodeURIComponent(username)}?fields=id,username,name,description,avatar,backgroundUrl,numFollowers,numFollowing,numStoriesPublished,verified`;
       const res = await fetch(url, {
         headers: this.getHeaders(session),
         signal: AbortSignal.timeout(env.WATTPAD_TIMEOUT_MS),
@@ -277,7 +277,9 @@ export class WattpadApiClient {
       return {
         id: String(id), username: actualUsername,
         displayName: profileData.name || actualUsername,
-        avatarUrl: profileData.avatar || undefined, description: profileData.description || undefined,
+        avatarUrl: typeof profileData.avatar === 'string' && profileData.avatar ? profileData.avatar : undefined,
+        backgroundUrl: typeof profileData.backgroundUrl === 'string' && profileData.backgroundUrl ? profileData.backgroundUrl : undefined,
+        description: profileData.description || undefined,
         followers: Number.isFinite(profileData.numFollowers) ? profileData.numFollowers : undefined,
         following: Number.isFinite(profileData.numFollowing) ? profileData.numFollowing : undefined,
         publishedStories: Number.isFinite(profileData.numStoriesPublished) ? profileData.numStoriesPublished : undefined,

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ImageDiskCache } from './image-cache';
 import { ImageFetcher, sniffImageType } from './image-fetcher';
-import { normalizeImageUrl, isWattpadImageUrl } from './image-source';
+import { normalizeImageUrl, isWattpadImageUrl, getHighResCandidates } from './image-source';
 import { decodePng, encodePng, pngDimensions } from './png-codec';
 import { downsampleRgba, fitInside } from './image-geometry';
 import { encodeIterm2, encodeKitty, encodeSixel, renderUnicodeBlock } from './image-encoders';
@@ -52,6 +52,55 @@ describe('URLs de imágenes de Wattpad', () => {
     const avatar = 'https://img.wattpad.com/useravatar/reader.256.jpg';
     expect(isWattpadImageUrl(avatar)).toBe(true);
     expect(normalizeImageUrl(avatar, 256)).toBe(avatar);
+  });
+
+  it('acepta imágenes de capítulos servidas por el proxy oficial sin extensión', () => {
+    const chapterImg = 'https://img.wattpad.com/e21eb88840d76626be681785c538a3413e83f2b7/68747470733a2f2f73332e616d617a6f6e6177732e636f6d2f77617474706164';
+    expect(isWattpadImageUrl(chapterImg)).toBe(true);
+    expect(isWattpadImageUrl('https://evil.example/e21eb88840d76626be681785c538a3413e83f2b7/6874747073')).toBe(false);
+    expect(getHighResCandidates(chapterImg)).toEqual([chapterImg]);
+  });
+
+  it('prioriza variantes HD reales para portadas y avatares de Wattpad', () => {
+    const cover256 = 'https://img.wattpad.com/cover/333851575-256-k703726.jpg';
+    expect(getHighResCandidates(cover256)).toEqual([
+      'https://img.wattpad.com/cover/333851575-512-k703726.jpg',
+      cover256,
+    ]);
+
+    const avatar128 = 'https://img.wattpad.com/useravatar/reader.128.198625.jpg';
+    expect(getHighResCandidates(avatar128)).toEqual([
+      'https://img.wattpad.com/useravatar/reader.512.198625.jpg',
+      'https://img.wattpad.com/useravatar/reader.256.198625.jpg',
+      avatar128,
+    ]);
+  });
+
+  it('fetchBest usa la variante HD y cae al original si la superior falla', async () => {
+    const cache = tempCache();
+    const png = encodePng(solid(4, 4, [20, 40, 60, 255]));
+    const avatar128 = 'https://img.wattpad.com/useravatar/reader.128.198625.jpg';
+    const tried: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      tried.push(url);
+      if (url.includes('.512.')) return new Response('missing', { status: 404 });
+      return new Response(new Uint8Array(png), { status: 200, headers: { 'content-type': 'image/png' } });
+    }) as unknown as typeof fetch;
+
+    const result = await ImageFetcher.fetchBest(avatar128, { cache, fetchImpl });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.sourceUrl).toContain('.256.');
+    expect(tried).toHaveLength(2);
+  });
+
+  it('guarda y recupera dimensiones reales en los metadatos de caché', () => {
+    const cache = tempCache();
+    const bytes = encodePng(solid(8, 12, [10, 20, 30, 255]));
+    cache.write(COVER_1024, bytes, 'image/png', new Date(), { width: 512, height: 800 });
+    const read = cache.read(COVER_1024);
+    expect(read?.width).toBe(512);
+    expect(read?.height).toBe(800);
   });
 });
 

@@ -12,8 +12,10 @@ import { WattpadStoryDetails } from '../../../shared/types/story.types';
 import { openExternalUrl } from '../../../platform/browser/open-external';
 import { ImagePlacement } from '../../../shared/types/image.types';
 import { presentImage } from '../../images/image-presenter';
+import { ImageService } from '../../../infrastructure/images/image-service';
 import { composeSideBySide } from '../../../shared/utils/layout';
-import { truncate } from '../../../shared/utils/ansi';
+import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
+import { truncate, wrapText } from '../../../shared/utils/ansi';
 
 export class StoryDetailView implements ViewInterface {
   public id = 'story-detail' as const;
@@ -22,6 +24,12 @@ export class StoryDetailView implements ViewInterface {
   private statusMessage = '';
   private details: WattpadStoryDetails | null = null;
   private graphics: ImagePlacement[] = [];
+  private active = true;
+  private loadSeq = 0;
+
+  private readonly onImageReady = (): void => {
+    if (this.active) this.onUpdate();
+  };
 
   private onBack: () => void;
   private onReadStory: () => void;
@@ -29,9 +37,9 @@ export class StoryDetailView implements ViewInterface {
   private onUpdate: () => void;
 
   private items: MenuItem[] = [
-    { id: 'cover', label: 'Ver portada ampliada', subtitle: 'Imagen real de Wattpad y visor del sistema' },
-    { id: 'read-chapters', label: 'Consultar capítulos', subtitle: 'Actualizar datos y contenido disponible de Wattpad' },
-    { id: 'add-library', label: 'Guardar referencia local', subtitle: 'Guarda esta historia para leer sus capítulos' },
+    { id: 'cover', label: 'Ver portada ampliada', subtitle: 'Imagen HD de Wattpad y visor del sistema' },
+    { id: 'read-chapters', label: 'Leer capítulos', subtitle: 'Abrir el lector con partes e imágenes reales' },
+    { id: 'add-library', label: 'Guardar referencia local', subtitle: 'Guarda esta historia en tu caché local' },
     { id: 'open-url', label: 'Abrir en Wattpad', subtitle: 'Ver la página web oficial de la historia' },
     { id: 'back', label: 'Volver a resultados', subtitle: 'Regresar a la lista de búsqueda' },
   ];
@@ -51,11 +59,25 @@ export class StoryDetailView implements ViewInterface {
   }
 
   public async init(): Promise<void> {
+    this.active = true;
+    const seq = ++this.loadSeq;
     const result = await StoryDetailsService.getDetails(this.story.id);
+    if (!this.active || seq !== this.loadSeq) return;
     if (result.success) {
       this.details = result.data;
-      this.statusMessage = `Detalles actualizados desde Wattpad · ${new Date(result.fetchedAt).toLocaleTimeString()}`;
-    } else this.statusMessage = `No se pudieron actualizar los detalles: ${result.error}`;
+      this.statusMessage = `Detalles actualizados · ${result.data.parts.length} partes · ${new Date(result.fetchedAt).toLocaleTimeString()}`;
+    } else {
+      this.statusMessage = `No se pudieron actualizar los detalles: ${result.error}`;
+    }
+  }
+
+  public onEnter(): void {
+    this.active = true;
+  }
+
+  public onLeave(): void {
+    this.active = false;
+    ImageService.unsubscribe(this.onImageReady);
   }
 
   private coverUrl(): string | undefined {
@@ -63,83 +85,83 @@ export class StoryDetailView implements ViewInterface {
   }
 
   private avatarUrl(): string | undefined {
-    return this.story.authorAvatarUrl || this.details?.authorAvatarUrl;
+    return this.details?.authorAvatarUrl || this.story.authorAvatarUrl;
   }
 
   public render(width: number, height: number): string[] {
     this.graphics = [];
-    const lines: string[] = [];
+    const safeHeight = Math.max(12, height);
+    const footerHeight = 3;
     const user = SessionManager.getUsername();
 
-    lines.push(...HeaderComponent.render({ width, connectedUser: user }));
+    const top = HeaderComponent.render({ width, connectedUser: user });
+    const bodyStartRow = top.length;
+    const bodyHeight = Math.max(4, safeHeight - 1 - bodyStartRow - footerHeight);
+    const body: string[] = [];
 
     const infoLines: string[] = [
-      `  ${COLORS.BOLD}${COLORS.ORANGE}${this.story.title}${COLORS.RESET}`,
-      `  ${COLORS.TEXT_MUTED}Autor:${COLORS.RESET} ${this.story.authorName} (@${this.story.authorUsername})   ${COLORS.TEXT_MUTED}Estado:${COLORS.RESET} ${this.story.statusLabel}`,
-      `  ${COLORS.TEXT_MUTED}Género:${COLORS.RESET} ${this.story.genre}   ${COLORS.TEXT_MUTED}Capítulos:${COLORS.RESET} ${this.story.chaptersCount} partes`,
-      `  ${COLORS.TEXT_DIM}Lecturas: ${formatNumber(this.story.reads)} · Votos: ${formatNumber(this.story.votes)} · Actualizada: ${formatDate(this.story.lastUpdated)}${COLORS.RESET}`,
+      `${COLORS.BOLD}${COLORS.ORANGE}${truncate(this.story.title, Math.max(16, width - 28))}${COLORS.RESET}`,
+      `${COLORS.TEXT_MUTED}Autor:${COLORS.RESET} ${this.story.authorName} (@${this.story.authorUsername})   ${COLORS.TEXT_MUTED}Estado:${COLORS.RESET} ${this.story.statusLabel}`,
+      `${COLORS.TEXT_MUTED}Género:${COLORS.RESET} ${this.story.genre || 'sin dato'}   ${COLORS.TEXT_MUTED}Capítulos:${COLORS.RESET} ${this.details?.parts.length ?? this.story.chaptersCount} partes`,
+      `${COLORS.TEXT_DIM}Lecturas: ${formatNumber(this.story.reads)} · Votos: ${formatNumber(this.story.votes)} · Actualizada: ${formatDate(this.story.lastUpdated)}${COLORS.RESET}`,
     ];
     if (this.story.tags && this.story.tags.length > 0) {
-      infoLines.push(`  ${COLORS.TEXT_DIM}Etiquetas: #${this.story.tags.slice(0, 6).join(' #')}${COLORS.RESET}`);
+      infoLines.push(`${COLORS.TEXT_DIM}Etiquetas: #${this.story.tags.slice(0, 6).join(' #')}${COLORS.RESET}`);
     }
 
     if (width >= 76) {
-      const coverBox = { columns: 18, rows: 6 };
-      const cover = presentImage(this.coverUrl(), coverBox, { onReady: this.onUpdate });
+      const coverBox = { columns: 18, rows: 7 };
+      const cover = presentImage(this.coverUrl(), coverBox, { onReady: this.onImageReady });
       const avatarUrl = this.avatarUrl();
-      const avatar = avatarUrl ? presentImage(avatarUrl, { columns: 6, rows: 3 }, { onReady: this.onUpdate }) : null;
-      const left = [...cover.lines, '', ...(avatar ? avatar.lines : [])];
-      const startRow = lines.length;
-      lines.push(...composeSideBySide(left, coverBox.columns, infoLines, 2));
+      const avatarBox = { columns: 8, rows: 3 };
+      const avatar = avatarUrl ? presentImage(avatarUrl, avatarBox, { onReady: this.onImageReady }) : null;
+      const left = [...cover.lines, ...(avatar ? ['', ...avatar.lines] : [])].map((line) => `  ${line}`);
 
-      if (cover.placement) this.graphics.push({ ...cover.placement, row: startRow, column: 2 });
-      if (avatar?.placement) this.graphics.push({ ...avatar.placement, row: startRow + coverBox.rows + 1, column: 2 });
-
+      const resMeta = cover.sourceWidth && cover.sourceHeight
+        ? ` · ${cover.sourceWidth}×${cover.sourceHeight} px`
+        : '';
       if (cover.status === 'pending') {
-        lines.push(`  ${COLORS.TEXT_DIM}Cargando portada real desde Wattpad…${COLORS.RESET}`);
+        infoLines.push(`${COLORS.TEXT_DIM}Cargando portada HD de Wattpad…${COLORS.RESET}`);
       } else if (cover.status === 'graphics' || cover.status === 'unicode') {
-        lines.push(`  ${COLORS.TEXT_DIM}Portada real de Wattpad${cover.status === 'unicode' ? ' · vista previa Unicode' : ''}.${COLORS.RESET}`);
+        infoLines.push(`${COLORS.TEXT_DIM}Portada real${resMeta}${cover.status === 'unicode' ? ' (Unicode)' : ''}${COLORS.RESET}`);
       } else if (cover.status === 'error' && this.coverUrl()) {
-        lines.push(`  ${COLORS.TEXT_DIM}${truncate(cover.message || 'Portada no disponible', width - 6)} · V abre la vista previa.${COLORS.RESET}`);
+        infoLines.push(`${COLORS.WARNING}${truncate(cover.message || 'Portada no disponible', Math.max(16, width - 30))}${COLORS.RESET}`);
+      }
+
+      const startRow = bodyStartRow + body.length;
+      const synopsisLines = wrapText(this.story.description || 'Sin sinopsis.', Math.max(20, width - coverBox.columns - 8)).slice(0, 5);
+      const rightPanel = [
+        ...infoLines,
+        '',
+        `${COLORS.BOLD}${COLORS.TEXT_MAIN}Sinopsis:${COLORS.RESET}`,
+        ...synopsisLines.map((line) => `${COLORS.TEXT_MUTED}${line}${COLORS.RESET}`),
+      ];
+      body.push(...composeSideBySide(left, coverBox.columns + 2, rightPanel, 2));
+
+      if (cover.placement && startRow + cover.placement.heightCells <= bodyStartRow + bodyHeight) {
+        this.graphics.push({ ...cover.placement, row: startRow, column: 2 });
+      }
+      if (avatar?.placement && startRow + coverBox.rows + 1 + avatar.placement.heightCells <= bodyStartRow + bodyHeight) {
+        this.graphics.push({ ...avatar.placement, row: startRow + coverBox.rows + 1, column: 2 });
       }
     } else {
-      lines.push(...infoLines);
-    }
-
-    lines.push('');
-    lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Sinopsis:${COLORS.RESET}`);
-
-    const words = this.story.description.split(' ');
-    let currentLine = '    ';
-    words.forEach((w) => {
-      if (currentLine.length + w.length > width - 6) {
-        lines.push(`${COLORS.TEXT_MUTED}${currentLine}${COLORS.RESET}`);
-        currentLine = '    ' + w + ' ';
-      } else {
-        currentLine += w + ' ';
+      body.push(...infoLines.map((l) => `  ${l}`));
+      body.push('');
+      for (const line of wrapText(this.story.description || 'Sin sinopsis.', Math.max(20, width - 6)).slice(0, 4)) {
+        body.push(`  ${COLORS.TEXT_MUTED}${line}${COLORS.RESET}`);
       }
-    });
-    if (currentLine.trim()) {
-      lines.push(`${COLORS.TEXT_MUTED}${currentLine}${COLORS.RESET}`);
     }
 
-    lines.push('');
+    body.push('');
     if (this.statusMessage) {
-      lines.push(`  ${this.statusMessage}`);
-      lines.push('');
+      body.push(`  ${COLORS.TEXT_DIM}${truncate(this.statusMessage, Math.max(16, width - 6))}${COLORS.RESET}`);
     }
-    if (this.details) {
-      lines.push(`  ${COLORS.TEXT_DIM}Consulta real: ${this.details.parts.length} partes, ${this.details.categories.length} categorías, ${this.details.tags.length} etiquetas${COLORS.RESET}`);
-      lines.push('');
-    }
+    body.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Acciones:${COLORS.RESET}`);
+    const compactMenu = bodyHeight - body.length < this.items.length * 3;
+    body.push(...MenuListComponent.render(this.items, this.selectedIndex, { indent: 2, extraSpacing: !compactMenu }));
 
-    lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Acciones:${COLORS.RESET}`);
-    lines.push('');
-    lines.push(...MenuListComponent.render(this.items, this.selectedIndex, { indent: 2, extraSpacing: true }));
-
-    while (lines.length < height - 2) lines.push('');
-    lines.push(...FooterComponent.render(['↑↓ Navegar', 'Enter Seleccionar', 'V Portada', 'Esc Volver'], width));
-    return lines;
+    const footer = FooterComponent.render(['↑↓ Navegar', 'Enter Seleccionar', 'V Portada/Avatar', 'Esc Volver'], width);
+    return fitLines([...top, ...fitLines(body, bodyHeight), ...footer], Math.max(8, safeHeight - 1));
   }
 
   public getGraphics(): ImagePlacement[] {
@@ -151,18 +173,19 @@ export class StoryDetailView implements ViewInterface {
       await this.init();
       return;
     }
-    if (event.key.toLowerCase() === 'v' && !event.ctrl) {
+    if ((event.key.toLowerCase() === 'v' || event.key.toLowerCase() === 'p') && !event.ctrl) {
       this.onPreview(this.avatarUrl());
       return;
     }
-    if (event.key === 'up') {
+    if (event.key === 'up' || event.key === 'wheel-up') {
       this.selectedIndex = (this.selectedIndex - 1 + this.items.length) % this.items.length;
-    } else if (event.key === 'down') {
+    } else if (event.key === 'down' || event.key === 'wheel-down') {
       this.selectedIndex = (this.selectedIndex + 1) % this.items.length;
     } else if (event.key === 'escape') {
       this.onBack();
     } else if (event.key === 'enter') {
       const selected = this.items[this.selectedIndex];
+      if (!selected) return;
       if (selected.id === 'cover') {
         this.onPreview(this.avatarUrl());
       } else if (selected.id === 'read-chapters') {
@@ -177,7 +200,7 @@ export class StoryDetailView implements ViewInterface {
             authorUsername: this.story.authorUsername,
             authorDisplayName: this.story.authorName,
             description: this.story.description,
-            coverUrl: this.story.coverUrl,
+            coverUrl: this.coverUrl(),
             genre: this.story.genre,
             chaptersCount: this.story.chaptersCount,
             lastUpdated: this.story.lastUpdated,
@@ -185,16 +208,16 @@ export class StoryDetailView implements ViewInterface {
             addedAt: new Date().toISOString(),
           });
           LocalStore.saveLibrary(lib);
-          this.statusMessage = `${COLORS.SUCCESS}✓ Referencia guardada localmente. Wattpad no fue modificado.${COLORS.RESET}`;
+          this.statusMessage = '✓ Referencia guardada localmente. Wattpad no fue modificado.';
         } else {
-          this.statusMessage = `${COLORS.WARNING}Esta historia ya está en tu biblioteca.${COLORS.RESET}`;
+          this.statusMessage = 'Esta historia ya está en tu biblioteca local.';
         }
       } else if (selected.id === 'open-url') {
         try {
           openExternalUrl(this.story.wattpadUrl);
-          this.statusMessage = `${COLORS.INFO}Historia abierta en el navegador.${COLORS.RESET}`;
+          this.statusMessage = 'Historia abierta en el navegador.';
         } catch (error) {
-          this.statusMessage = `${COLORS.WARNING}${error instanceof Error ? error.message : 'No se pudo abrir Wattpad.'}${COLORS.RESET}`;
+          this.statusMessage = error instanceof Error ? error.message : 'No se pudo abrir Wattpad.';
         }
       } else if (selected.id === 'back') {
         this.onBack();

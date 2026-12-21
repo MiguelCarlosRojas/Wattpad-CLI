@@ -7,6 +7,7 @@ import { ImagePlacement } from '../../shared/types/image.types';
 import { presentImage } from './image-presenter';
 import { ImageService } from '../../infrastructure/images/image-service';
 import { openExternalUrl, openLocalImageFile } from '../../platform/browser/open-external';
+import { fitLines } from '../../platform/terminal/layout/terminal-layout';
 import { truncate } from '../../shared/utils/ansi';
 
 export interface ImagePreviewSource {
@@ -18,10 +19,9 @@ export interface ImagePreviewSource {
 }
 
 /**
- * Vista previa ampliada de una portada real (o del avatar del autor cuando
- * está disponible). Usa el protocolo gráfico detectado y, si no existe,
- * dibuja la imagen con bloques Unicode o permite abrirla en el visor del
- * sistema. Nunca muestra imágenes que no provengan de Wattpad.
+ * Vista previa ampliada de una imagen real de Wattpad (portada, avatar,
+ * fondo de perfil o ilustración de capítulo). Muestra la resolución real
+ * devuelta por el servidor y el protocolo de renderizado efectivo.
  */
 export class ImagePreviewView implements ViewInterface {
   public id = 'image-preview' as const;
@@ -29,6 +29,11 @@ export class ImagePreviewView implements ViewInterface {
   private statusMessage = '';
   private graphics: ImagePlacement[] = [];
   private lastBox = { columns: 40, rows: 16 };
+  private active = true;
+
+  private readonly onImageReady = (): void => {
+    if (this.active) this.onUpdate();
+  };
 
   constructor(
     private source: ImagePreviewSource,
@@ -38,72 +43,86 @@ export class ImagePreviewView implements ViewInterface {
     this.mode = source.coverUrl ? 'cover' : 'avatar';
   }
 
+  public onEnter(): void {
+    this.active = true;
+  }
+
+  public onLeave(): void {
+    this.active = false;
+    ImageService.unsubscribe(this.onImageReady);
+  }
+
   private currentUrl(): string | undefined {
     return this.mode === 'cover' ? this.source.coverUrl : this.source.avatarUrl;
   }
 
   private currentLabel(): string {
-    return this.mode === 'cover' ? 'Portada de la historia' : 'Fotografía del autor';
+    return this.mode === 'cover' ? 'Imagen principal' : 'Avatar de perfil';
   }
 
   public render(width: number, height: number): string[] {
     this.graphics = [];
-    const lines = HeaderComponent.render({ width, connectedUser: SessionManager.getUsername() });
-    lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Vista previa de imagen${COLORS.RESET}`);
-    lines.push(`  ${COLORS.TEXT_MUTED}${this.currentLabel()}${COLORS.RESET} · ${truncate(this.source.title, Math.max(20, width - 30))}`);
-    if (this.source.subtitle) lines.push(`  ${COLORS.TEXT_DIM}${truncate(this.source.subtitle, Math.max(20, width - 6))}${COLORS.RESET}`);
-    lines.push('');
+    const safeHeight = Math.max(12, height);
+    const footerHeight = 3;
 
-    const graphicsInfo = ImageService.getGraphicsInfo();
+    const top = [
+      ...HeaderComponent.render({ width, connectedUser: SessionManager.getUsername() }),
+      `  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Vista previa de imagen${COLORS.RESET}`,
+      `  ${COLORS.TEXT_MUTED}${this.currentLabel()}${COLORS.RESET} · ${truncate(this.source.title, Math.max(16, width - 30))}`,
+      ...(this.source.subtitle ? [`  ${COLORS.TEXT_DIM}${truncate(this.source.subtitle, Math.max(16, width - 6))}${COLORS.RESET}`] : []),
+      '',
+    ];
+
+    const bodyStartRow = top.length;
+    const bodyHeight = Math.max(6, safeHeight - 1 - bodyStartRow - footerHeight);
+    const infoRows = this.statusMessage ? 4 : 3;
     const box = {
-      columns: Math.max(8, Math.min(64, width - 8)),
-      rows: Math.max(4, Math.min(30, height - 12)),
+      columns: Math.max(8, Math.min(72, width - 8)),
+      rows: Math.max(4, Math.min(34, bodyHeight - infoRows)),
     };
     this.lastBox = box;
 
-    const block = presentImage(this.currentUrl(), box, { onReady: this.onUpdate });
-    const blockStart = lines.length;
-    lines.push(...block.lines);
-    if (block.placement) {
-      this.graphics.push({ ...block.placement, row: blockStart, column: 3 });
+    const block = presentImage(this.currentUrl(), box, { onReady: this.onImageReady });
+    const body: string[] = [...block.lines];
+
+    if (block.placement && bodyStartRow + block.placement.heightCells <= bodyStartRow + bodyHeight) {
+      this.graphics.push({ ...block.placement, row: bodyStartRow, column: 3 });
     }
 
-    lines.push('');
+    const graphicsInfo = ImageService.getGraphicsInfo();
     const protocolLabel = graphicsInfo.supportsInlineImages
-      ? `${graphicsInfo.protocol.toUpperCase()}`
+      ? graphicsInfo.protocol.toUpperCase()
       : graphicsInfo.canRenderUnicode ? 'Unicode/ANSI' : 'sin imágenes integradas';
-    lines.push(`  ${COLORS.TEXT_DIM}Terminal: ${protocolLabel}${graphicsInfo.isWindowsTerminal ? ' · Windows Terminal' : ''}${COLORS.RESET}`);
+    const srcRes = block.sourceWidth && block.sourceHeight
+      ? ` · origen ${block.sourceWidth}×${block.sourceHeight} px`
+      : '';
+    const dstRes = block.renderedWidth && block.renderedHeight
+      ? ` · terminal ${block.renderedWidth}×${block.renderedHeight} px`
+      : '';
+    body.push(`  ${COLORS.TEXT_DIM}Protocolo: ${protocolLabel}${graphicsInfo.isWindowsTerminal ? ' (Windows Terminal)' : ''}${srcRes}${dstRes}${COLORS.RESET}`);
 
     if (block.status === 'pending') {
-      lines.push(`  ${COLORS.ORANGE}Cargando imagen real de Wattpad…${COLORS.RESET}`);
+      body.push(`  ${COLORS.ORANGE}Descargando mejor resolución disponible de Wattpad…${COLORS.RESET}`);
     } else if (block.status === 'graphics') {
-      lines.push(`  ${COLORS.SUCCESS}${block.message || 'Portada real'}${COLORS.RESET}`);
+      body.push(`  ${COLORS.SUCCESS}${block.message || 'Imagen real de Wattpad'}${COLORS.RESET}`);
     } else if (block.status === 'unicode') {
-      lines.push(`  ${COLORS.INFO}Vista previa en bloques Unicode (sin protocolo gráfico).${COLORS.RESET}`);
+      body.push(`  ${COLORS.INFO}${block.message || 'Vista previa Unicode'}${COLORS.RESET}`);
     } else if (block.status === 'empty') {
-      lines.push(`  ${COLORS.TEXT_MUTED}${block.message || 'Sin imagen disponible.'}${COLORS.RESET}`);
+      body.push(`  ${COLORS.TEXT_MUTED}${block.message || 'Sin imagen disponible.'}${COLORS.RESET}`);
     } else {
-      lines.push(`  ${COLORS.WARNING}${block.message || 'No se pudo preparar la imagen.'}${COLORS.RESET}`);
-      lines.push(`  ${COLORS.TEXT_DIM}Puedes abrirla con el visor predeterminado del sistema.${COLORS.RESET}`);
+      body.push(`  ${COLORS.WARNING}${truncate(block.message || 'No se pudo preparar la imagen.', Math.max(20, width - 6))}${COLORS.RESET}`);
     }
 
-    if (graphicsInfo.protocol === 'unicode' && graphicsInfo.canDecodePixels) {
-      lines.push(`  ${COLORS.TEXT_DIM}Este terminal no anuncia SIXEL, Kitty ni iTerm2; se usa el fallback Unicode.${COLORS.RESET}`);
-    }
-    if (!graphicsInfo.canDecodePixels) {
-      lines.push(`  ${COLORS.TEXT_DIM}El runtime de Bun no permite decodificar imágenes; usa el visor del sistema.${COLORS.RESET}`);
-    }
     if (this.statusMessage) {
-      lines.push('');
-      lines.push(`  ${COLORS.INFO}${this.statusMessage}${COLORS.RESET}`);
+      body.push(`  ${COLORS.INFO}${truncate(this.statusMessage, Math.max(20, width - 6))}${COLORS.RESET}`);
     }
 
-    while (lines.length < height - 2) lines.push('');
-    const actions = ['Esc Volver', 'O Abrir con visor', 'R Reintentar'];
-    if (this.source.coverUrl && this.source.avatarUrl) actions.push('A Ver avatar/portada');
+    const actions = ['Esc Volver', 'O Visor del sistema', 'R Reintentar'];
+    if (this.source.coverUrl && this.source.avatarUrl) actions.push('A Alternar imagen');
     if (this.source.storyUrl) actions.push('W Abrir en Wattpad');
-    lines.push(...FooterComponent.render(actions, width));
-    return lines;
+
+    const footer = FooterComponent.render(actions, width);
+    return fitLines([...top, ...fitLines(body, bodyHeight), ...footer], Math.max(8, safeHeight - 1));
   }
 
   public getGraphics(): ImagePlacement[] {
@@ -118,7 +137,7 @@ export class ImagePreviewView implements ViewInterface {
     if (event.key.toLowerCase() === 'r' && !event.ctrl) {
       const url = this.currentUrl();
       if (url) ImageService.invalidate(url);
-      this.statusMessage = 'Reintentando descarga de la imagen…';
+      this.statusMessage = 'Reintentando descarga en máxima resolución…';
       this.onUpdate();
       return;
     }
@@ -134,7 +153,7 @@ export class ImagePreviewView implements ViewInterface {
       if (this.source.storyUrl) {
         try {
           openExternalUrl(this.source.storyUrl);
-          this.statusMessage = 'Historia abierta en el navegador.';
+          this.statusMessage = 'Enlace abierto en el navegador.';
         } catch (error) {
           this.statusMessage = error instanceof Error ? error.message : 'No se pudo abrir Wattpad.';
         }
@@ -149,9 +168,9 @@ export class ImagePreviewView implements ViewInterface {
         this.onUpdate();
         return;
       }
-      this.statusMessage = 'Descargando la imagen para el visor del sistema…';
+      this.statusMessage = 'Descargando imagen para el visor del sistema…';
       this.onUpdate();
-      const result = await ImageService.ensureLocalFile(url, Math.max(this.lastBox.columns * 8, 512));
+      const result = await ImageService.ensureLocalFile(url, Math.max(this.lastBox.columns * 8, 1024));
       if (!result.ok) {
         this.statusMessage = result.error;
         this.onUpdate();
@@ -159,7 +178,8 @@ export class ImagePreviewView implements ViewInterface {
       }
       try {
         openLocalImageFile(result.path);
-        this.statusMessage = 'Imagen abierta con el visor predeterminado del sistema.';
+        const dims = result.width && result.height ? ` (${result.width}×${result.height} px)` : '';
+        this.statusMessage = `Imagen abierta con el visor del sistema${dims}.`;
       } catch (error) {
         this.statusMessage = error instanceof Error ? error.message : 'No se pudo abrir la imagen.';
       }

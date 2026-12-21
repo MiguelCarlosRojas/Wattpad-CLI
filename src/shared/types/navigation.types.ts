@@ -27,12 +27,20 @@ export type ScreenId =
   | 'chapter-editor'
   | 'image-preview';
 
+export interface MouseEvent {
+  type: 'wheel-up' | 'wheel-down' | 'press' | 'release';
+  button: number;
+  column: number;
+  row: number;
+}
+
 export interface KeyPressEvent {
   key: string;
   ctrl: boolean;
   shift: boolean;
   alt: boolean;
   raw: Buffer | string;
+  mouse?: MouseEvent;
 }
 
 export interface MenuItem {

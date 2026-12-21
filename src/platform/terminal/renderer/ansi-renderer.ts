@@ -1,6 +1,6 @@
 import { ImagePlacement } from '../../../shared/types/image.types';
 import { TerminalAdapter } from '../terminal-adapter';
-import { visibleLength, truncate } from '../../../shared/utils/ansi';
+import { visibleLength, truncateAnsi } from '../../../shared/utils/ansi';
 import { kittyDeleteAll } from '../../../infrastructure/images/image-encoders';
 
 export interface TerminalDimensions {
@@ -16,6 +16,10 @@ export interface ScreenLayout {
   footerRow: number;
 }
 
+/** DEC Synchronized Output: agrupa el fotograma para evitar parpadeo y líneas duplicadas. */
+const SYNC_START = '\x1b[?2026h';
+const SYNC_END = '\x1b[?2026l';
+
 function payloadHash(value: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < value.length; i++) {
@@ -26,18 +30,41 @@ function payloadHash(value: string): string {
 }
 
 /**
- * Renderizador centralizado de terminal ANSI con prevención de superposición,
- * borrado estricto de residuos por línea (\x1b[K) y dimensionamiento adaptable.
- *
- * También puede dibujar imágenes en posiciones absolutas después del texto.
- * Las imágenes SIXEL se redibujan desde cero (su raster no se borra con
- * texto), mientras que Kitty necesita eliminar sus imágenes antes de cada
- * fotograma. iTerm2 asocia la imagen a celdas y desaparece al reescribirlas.
+ * Desdobla cualquier salto de línea incrustado en una entrada de `lines[]`
+ * para garantizar el invariante de 1 elemento = 1 fila física de terminal.
+ */
+export function normalizeFrameLines(lines: string[]): string[] {
+  const result: string[] = [];
+  for (const line of lines) {
+    if (!line) {
+      result.push('');
+      continue;
+    }
+    if (line.includes('\n') || line.includes('\r')) {
+      const parts = line.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+      for (const part of parts) result.push(part);
+    } else {
+      result.push(line);
+    }
+  }
+  return result;
+}
+
+/**
+ * Renderizador centralizado de terminal ANSI con:
+ * - invariante estricto de 1 línea por fila física (sin `\n` internos),
+ * - posicionamiento absoluto por fila (`\x1b[row;1H`) en cada actualización,
+ * - cierre de estilos y borrado estricto (`\x1b[0m\x1b[K`),
+ * - salida sincronizada (`?2026h/?2026l`) para eliminar parpadeo,
+ * - redibujado diferencial cuando no hay gráficos raster activos,
+ * - recorte seguro de colocaciones gráficas (SIXEL / Kitty / iTerm2).
  */
 export class AnsiRenderer {
   private static lastOutput: string = '';
   private static lastPlacementSignature: string = '';
   private static lastLines: string[] = [];
+  private static lastWidth: number = 0;
+  private static lastHeight: number = 0;
   private static hadSixel = false;
   private static hadKitty = false;
 
@@ -70,76 +97,113 @@ export class AnsiRenderer {
   }
 
   /**
-   * Invalida el buffer anterior para forzar el redibujado completo
+   * Invalida el buffer anterior para forzar el redibujado completo.
    */
   public static reset(): void {
-    // Las imágenes Kitty persisten aunque se borre el texto; se eliminan antes
-    // de cambiar de vista o redimensionar para no dejar fantasmas en pantalla.
     if (this.hadKitty) {
       try { process.stdout.write(kittyDeleteAll()); } catch { /* salida no disponible */ }
     }
     this.lastOutput = '';
     this.lastPlacementSignature = '';
     this.lastLines = [];
+    this.lastWidth = 0;
+    this.lastHeight = 0;
     this.hadSixel = false;
     this.hadKitty = false;
   }
 
   /**
-   * Dibuja el frame completo garantizando que cada línea borre hasta el final
-   * de la fila y que la última fila no cause scroll en la terminal.
+   * Construye las filas exactas que se escribirán en la terminal (útil también
+   * para pruebas deterministas sin depender de stdout).
+   */
+  public static buildFrameLines(lines: string[], width: number, height: number): string[] {
+    const safeWidth = Math.max(10, width);
+    const targetRowCount = Math.max(8, height - 1);
+    const normalized = normalizeFrameLines(lines);
+    const frameLines: string[] = [];
+
+    for (let i = 0; i < targetRowCount; i++) {
+      const rawLine = i < normalized.length ? normalized[i] || '' : '';
+      const vLen = visibleLength(rawLine);
+      const cleanLine = vLen >= safeWidth ? truncateAnsi(rawLine, safeWidth - 1) : rawLine;
+      // \x1b[0m evita fugas de fondo/negrita y \x1b[K limpia restos de fotogramas previos.
+      frameLines.push(`${cleanLine}\x1b[0m\x1b[K`);
+    }
+
+    return frameLines;
+  }
+
+  /**
+   * Filtra y acota colocaciones gráficas para que nunca salgan del área útil ni
+   * invadan posiciones inválidas.
+   */
+  public static clampPlacements(
+    placements: ImagePlacement[],
+    width: number,
+    targetRowCount: number,
+  ): ImagePlacement[] {
+    const safe: ImagePlacement[] = [];
+    for (const placement of placements) {
+      if (!placement.payload) continue;
+      if (placement.row < 0 || placement.column < 0) continue;
+      if (placement.column >= width) continue;
+      if (placement.row >= targetRowCount) continue;
+      if (placement.row + placement.heightCells > targetRowCount) continue;
+      safe.push(placement);
+    }
+    return safe;
+  }
+
+  /**
+   * Dibuja el frame completo garantizando que cada fila se posicione de forma
+   * absoluta, limpie hasta el final y no cause scroll ni duplicaciones.
    */
   public static render(lines: string[], placements: ImagePlacement[] = []): void {
     const dim = this.getDimensions();
     const width = dim.columns;
     const height = dim.rows;
-
-    // Altura útil segura (height - 1) para evitar el salto de scroll al final del buffer
     const targetRowCount = Math.max(8, height - 1);
 
-    // Ajustar número de líneas exactamente al alto útil
-    const frameLines: string[] = [];
-    for (let i = 0; i < targetRowCount; i++) {
-      const rawLine = i < lines.length ? lines[i] || '' : '';
-      const vLen = visibleLength(rawLine);
+    const frameLines = this.buildFrameLines(lines, width, height);
+    const safePlacements = this.clampPlacements(placements, width, targetRowCount);
 
-      let cleanLine = rawLine;
-      // Truncar para prevenir desbordamientos que rompan la alineación
-      if (vLen >= width) {
-        cleanLine = truncate(rawLine, width - 1);
-      }
-
-      // \x1b[K borra desde el cursor hasta el final de la fila en pantalla,
-      // eliminando completamente cualquier texto residual de vistas anteriores.
-      frameLines.push(`${cleanLine}\x1b[K`);
-    }
-
-    const placementSignature = placements
+    const placementSignature = safePlacements
       .map((placement) => `${placement.protocol}:${placement.row}:${placement.column}:${placement.widthCells}x${placement.heightCells}:${payloadHash(placement.payload)}`)
       .join('~');
 
+    const dimensionsChanged = width !== this.lastWidth || height !== this.lastHeight;
     const fullBuffer = frameLines.join('\n');
-    if (fullBuffer === this.lastOutput && placementSignature === this.lastPlacementSignature) {
+    if (
+      !dimensionsChanged &&
+      fullBuffer === this.lastOutput &&
+      placementSignature === this.lastPlacementSignature
+    ) {
       return;
     }
 
-    const hasSixel = placements.some((placement) => placement.protocol === 'sixel');
-    const hasKitty = placements.some((placement) => placement.protocol === 'kitty');
-    const imagesActive = placements.length > 0 || this.hadSixel || this.hadKitty;
+    const hasSixel = safePlacements.some((placement) => placement.protocol === 'sixel');
+    const hasKitty = safePlacements.some((placement) => placement.protocol === 'kitty');
+    const imagesActive = safePlacements.length > 0 || this.hadSixel || this.hadKitty;
 
-    // Redibujado diferencial: sin imágenes y con el mismo número de filas, solo
-    // se reescriben las líneas que cambiaron. Evita parpadeo y reduce E/S.
-    if (!imagesActive && this.lastLines.length === frameLines.length && this.lastOutput !== '') {
+    // Redibujado diferencial: sin imágenes raster y con las mismas dimensiones,
+    // reescribimos únicamente las filas modificadas mediante coordenadas absolutas.
+    if (
+      !imagesActive &&
+      !dimensionsChanged &&
+      this.lastLines.length === frameLines.length &&
+      this.lastOutput !== ''
+    ) {
       const changed = this.computeChangedRows(this.lastLines, frameLines);
       if (changed.length === 0) {
         this.lastOutput = fullBuffer;
         this.lastPlacementSignature = placementSignature;
         return;
       }
-      let output = '\x1b[?25l';
+      let output = `${SYNC_START}\x1b[?25l`;
       for (const row of changed) {
         output += `\x1b[${row + 1};1H${frameLines[row]}`;
       }
+      output += SYNC_END;
       process.stdout.write(output);
       this.lastOutput = fullBuffer;
       this.lastPlacementSignature = placementSignature;
@@ -150,30 +214,34 @@ export class AnsiRenderer {
     this.lastOutput = fullBuffer;
     this.lastPlacementSignature = placementSignature;
     this.lastLines = frameLines.slice();
+    this.lastWidth = width;
+    this.lastHeight = height;
 
     let prefix = '';
-    // SIXEL dibuja píxeles sobre la pantalla: se limpia por completo para no
-    // dejar restos de una portada anterior.
-    if (hasSixel || this.hadSixel) prefix += '\x1b[2J';
-    // Kitty conserva las imágenes hasta que se eliminan.
+    if (hasSixel || this.hadSixel || dimensionsChanged) prefix += '\x1b[2J';
     if (hasKitty || this.hadKitty) prefix += kittyDeleteAll();
 
     this.hadSixel = hasSixel;
     this.hadKitty = hasKitty;
 
-    let output = `${prefix}\x1b[H\x1b[?25l${fullBuffer}\x1b[J`;
-
-    for (const placement of placements) {
-      const row = Math.max(0, Math.min(targetRowCount - placement.heightCells, placement.row));
-      const column = Math.max(0, Math.min(width - 1, placement.column));
-      output += `\x1b[${row + 1};${column + 1}H${placement.payload}`;
+    // Posicionamiento explícito por fila: evita saltos de columna o scroll por \n en ConPTY/Windows Terminal.
+    let body = '';
+    for (let row = 0; row < frameLines.length; row++) {
+      body += `\x1b[${row + 1};1H${frameLines[row]}`;
     }
 
+    let output = `${SYNC_START}\x1b[?25l${prefix}${body}\x1b[${frameLines.length + 1};1H\x1b[0m\x1b[J`;
+
+    for (const placement of safePlacements) {
+      output += `\x1b[${placement.row + 1};${placement.column + 1}H${placement.payload}`;
+    }
+
+    output += SYNC_END;
     process.stdout.write(output);
   }
 
   /**
-   * Limpia la pantalla físicamente y redibuja la vista activa de manera inmediata
+   * Limpia la pantalla físicamente y redibuja la vista activa de manera inmediata.
    */
   public static forceRepaint(lines: string[], placements: ImagePlacement[] = []): void {
     this.reset();

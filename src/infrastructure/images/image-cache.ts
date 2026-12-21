@@ -6,10 +6,9 @@ import { FileManager } from '../filesystem/file-manager';
 /**
  * Caché en disco de imágenes de Wattpad.
  *
- * Cada imagen se guarda una sola vez por URL, con metadatos separados para
- * poder validar el tipo y la antigüedad sin volver a descargarla. El nombre es
- * el SHA-256 de la URL, así que nunca se mezclan portadas de historias
- * distintas ni se reutilizan imágenes de otras fuentes.
+ * Cada variante de URL se guarda con su propia clave SHA-256, metadatos de
+ * tipo, tamaño en bytes y dimensiones reales en píxeles (cuando están
+ * disponibles) para nunca confundir una miniatura con una variante HD.
  */
 
 export interface CachedImage {
@@ -18,6 +17,8 @@ export interface CachedImage {
   sourceUrl: string;
   fetchedAt: string;
   path: string;
+  width?: number;
+  height?: number;
 }
 
 const METADATA_VERSION = 1;
@@ -30,6 +31,8 @@ interface CacheMetadata {
   extension: string;
   bytes: number;
   fetchedAt: string;
+  width?: number;
+  height?: number;
 }
 
 export class ImageDiskCache {
@@ -77,7 +80,13 @@ export class ImageDiskCache {
     return metadata ? this.load(url, metadata) : null;
   }
 
-  public write(url: string, bytes: Buffer, contentType: string, now = new Date()): CachedImage {
+  public write(
+    url: string,
+    bytes: Buffer,
+    contentType: string,
+    now = new Date(),
+    dimensions?: { width?: number; height?: number },
+  ): CachedImage {
     const extension = extensionFor(contentType);
     const directory = this.directoryFor(url);
     fs.mkdirSync(directory, { recursive: true });
@@ -95,12 +104,22 @@ export class ImageDiskCache {
       extension,
       bytes: bytes.length,
       fetchedAt: now.toISOString(),
+      ...(dimensions?.width ? { width: dimensions.width } : {}),
+      ...(dimensions?.height ? { height: dimensions.height } : {}),
     };
     const metadataFile = this.metadataPath(url);
     fs.writeFileSync(`${metadataFile}.tmp`, JSON.stringify(metadata, null, 2), 'utf8');
     fs.renameSync(`${metadataFile}.tmp`, metadataFile);
 
-    return { bytes, contentType, sourceUrl: url, fetchedAt: metadata.fetchedAt, path: file };
+    return {
+      bytes,
+      contentType,
+      sourceUrl: url,
+      fetchedAt: metadata.fetchedAt,
+      path: file,
+      width: metadata.width,
+      height: metadata.height,
+    };
   }
 
   public stats(): { entries: number; bytes: number; root: string } {
@@ -135,7 +154,15 @@ export class ImageDiskCache {
     const file = path.join(this.directoryFor(url), `${this.keyFor(url)}.${metadata.extension}`);
     try {
       const bytes = fs.readFileSync(file);
-      return { bytes, contentType: metadata.contentType, sourceUrl: url, fetchedAt: metadata.fetchedAt, path: file };
+      return {
+        bytes,
+        contentType: metadata.contentType,
+        sourceUrl: url,
+        fetchedAt: metadata.fetchedAt,
+        path: file,
+        width: metadata.width,
+        height: metadata.height,
+      };
     } catch {
       return null;
     }

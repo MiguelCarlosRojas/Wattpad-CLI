@@ -1,4 +1,4 @@
-# Wattpad CLI v0.0.6
+# Wattpad CLI v0.0.7
 
 Terminal app for Wattpad search, account sign-in, library and publication views, public activity counts, and local story and chapter manuscripts.
 
@@ -59,7 +59,8 @@ The header always shows the logo, version, signed-in user, connection state and 
 Search results, story details, the enlarged preview and the optional author avatar use only the image URLs that Wattpad returns for that story or profile. The CLI never generates placeholder covers, never substitutes another story's cover and never downloads from third-party hosts.
 
 - Downloads happen in the background: navigation keys keep working while a cover loads. The image slot keeps its size, so the layout does not jump.
-- Covers are requested at the smallest usable Wattpad CDN variant (256 to 1024 px), capped at 5 MB and 10 seconds per request.
+- Covers and avatars upgrade to the highest real variant available on Wattpad's CDN (e.g., covers `512×800`, avatars `512×512`/`256×256`), and inline chapter images served via `img.wattpad.com/{sha1}/{hex}` are downloaded in their original resolution (up to 1920×1920+), capped at 10 MB and 12 seconds per request.
+- Inside the chapter reader, `↑`/`↓`/`PageUp`/`PageDown`/`Home`/`End` and the mouse wheel (SGR Mouse Mode) scroll the chapter text and inline images smoothly, while `←`/`→` switch cleanly between real story parts by ID. Set `WATTPAD_MOUSE=0` to disable mouse tracking.
 - Downloaded files are cached under `%USERPROFILE%\.wattpad\cache\images\` on Windows (`~/.wattpad/cache/images/` elsewhere), keyed by URL hash, and reused for 14 days and when the network fails.
 - The terminal protocol is detected automatically from real signals: Kitty, iTerm2/WezTerm, SIXEL (xterm, foot, mlterm and Windows Terminal 1.22+) and a Unicode half-block fallback with true color.
 - On Windows Terminal, `wattpad terminal doctor` reads the installed AppX version and sends DA1/XTSMGRAPHICS/Kitty probes to the emulator. If DA1 reports SIXEL (parameter 4) or XTSMGRAPHICS succeeds, SIXEL is enabled; if the terminal denies or stays silent, support is not assumed and Unicode is used.

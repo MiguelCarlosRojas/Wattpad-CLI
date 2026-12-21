@@ -5,7 +5,7 @@ import { PanelComponent } from '../platform/terminal/components/panel';
 import { SessionManager } from '../auth/session/session-manager';
 import { LocalStore } from '../infrastructure/persistence/local-store';
 import { StoryMetadata } from '../shared/types/story.types';
-import { COLORS } from '../shared/constants/colors.constants';
+import { COLORS, selectionStyle } from '../shared/constants/colors.constants';
 import { composeSideBySide } from '../shared/utils/layout';
 import { resolveLayout, mainPanelWidth, fitLines, TerminalLayout } from '../platform/terminal/layout/terminal-layout';
 import { truncate, visibleLength } from '../shared/utils/ansi';
@@ -134,9 +134,9 @@ export class MainMenuView implements ViewInterface {
       return;
     }
 
-    if (event.key === 'up') {
+    if (event.key === 'up' || event.key === 'wheel-up') {
       this.moveSelection(-1);
-    } else if (event.key === 'down') {
+    } else if (event.key === 'down' || event.key === 'wheel-down') {
       this.moveSelection(1);
     } else if (event.key === 'left') {
       this.moveGroup(-1);
@@ -196,6 +196,7 @@ export class MainMenuView implements ViewInterface {
     const lines: string[] = [];
     const itemLines: number[] = [];
 
+    const activeStyle = selectionStyle();
     for (const group of GROUPS) {
       const entries = this.items.filter((item) => item.group === group);
       if (entries.length === 0) continue;
@@ -204,11 +205,12 @@ export class MainMenuView implements ViewInterface {
       for (const entry of entries) {
         const index = this.items.indexOf(entry);
         const selected = index === this.selectedIndex;
-        const pointer = selected ? `${COLORS.ORANGE}❯${COLORS.RESET}` : ' ';
-        const label = entry.label;
-        const style = selected ? `${COLORS.BOLD}${COLORS.TEXT_MAIN}` : COLORS.TEXT_MUTED;
         itemLines.push(lines.length);
-        lines.push(`${pointer} ${style}${label}${COLORS.RESET}`);
+        if (selected) {
+          lines.push(`${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} ${entry.label} ${COLORS.RESET}`);
+        } else {
+          lines.push(`   ${COLORS.TEXT_MUTED}${entry.label}${COLORS.RESET}`);
+        }
       }
     }
 

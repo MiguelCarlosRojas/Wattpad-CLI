@@ -27,7 +27,9 @@ export class PanelComponent {
     const border = options.borderColor ?? COLORS.BORDER;
     const titleColor = options.titleColor ?? COLORS.TEXT_MUTED;
 
-    const body = (options.lines ?? []).map((line) => truncate(line, innerWidth));
+    const body = (options.lines ?? [])
+      .flatMap((line) => line.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n'))
+      .map((line) => truncate(line, innerWidth));
     if (options.height !== undefined) {
       const bodyRows = Math.max(1, Math.floor(options.height) - 2);
       while (body.length < bodyRows) body.push('');

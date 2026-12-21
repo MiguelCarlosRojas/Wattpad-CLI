@@ -1,5 +1,5 @@
 import { ImageBox, ImageVisual, ImageVisualText } from '../../shared/types/image.types';
-import { getTerminalGraphics, TerminalGraphicsInfo } from '../../platform/terminal/graphics/terminal-capabilities';
+import { getTerminalGraphics, supportsNativeImagePipeline, TerminalGraphicsInfo } from '../../platform/terminal/graphics/terminal-capabilities';
 import { ImageDiskCache } from './image-cache';
 import { ImageFetchResult, ImageFetcher } from './image-fetcher';
 import { preparePng, prepareRgba } from './image-decoder';
@@ -10,10 +10,9 @@ import { CELL_HEIGHT_PX, CELL_WIDTH_PX } from './image-geometry';
  * Servicio de imágenes de la interfaz.
  *
  * `get()` es síncrono y nunca bloquea: devuelve la imagen ya preparada o un
- * marcador de "cargando", mientras la descarga y la conversión ocurren en
- * segundo plano. Al terminar se invoca `onReady` para que la vista se vuelva a
- * dibujar. La caché en memoria evita recomprimir en cada fotograma y la caché
- * en disco evita volver a descargar la misma portada.
+ * marcador de "cargando", mientras la descarga HD y la conversión ocurren en
+ * segundo plano. Usa `fetchBest()` para obtener la mayor resolución real que
+ * sirve el CDN de Wattpad y registra sus dimensiones reales (nunca inventa 4K).
  */
 
 interface MemoryEntry {
@@ -26,7 +25,7 @@ interface PendingJob {
   callbacks: Set<() => void>;
 }
 
-const MEMORY_LIMIT = 64;
+const MEMORY_LIMIT = 96;
 const memory = new Map<string, MemoryEntry>();
 const pending = new Map<string, PendingJob>();
 const failed = new Map<string, { message: string; at: number; path?: string }>();
@@ -44,8 +43,8 @@ function textVisual(kind: ImageVisualText['kind'], box: ImageBox, message?: stri
 
 function clampBox(box: ImageBox): ImageBox {
   return {
-    columns: Math.max(1, Math.min(120, Math.floor(box.columns))),
-    rows: Math.max(1, Math.min(60, Math.floor(box.rows))),
+    columns: Math.max(1, Math.min(140, Math.floor(box.columns))),
+    rows: Math.max(1, Math.min(70, Math.floor(box.rows))),
   };
 }
 
@@ -62,6 +61,20 @@ function storeMemory(key: string, visual: ImageVisual): void {
   }
 }
 
+async function readSourceDimensions(bytes: Uint8Array): Promise<{ width?: number; height?: number }> {
+  if (!supportsNativeImagePipeline()) return {};
+  try {
+    const ImageCtor = (globalThis as any).Bun.Image;
+    const meta = await new ImageCtor(bytes, { maxPixels: 16_000_000, autoOrient: true }).metadata();
+    return {
+      width: Number.isFinite(meta?.width) ? Number(meta.width) : undefined,
+      height: Number.isFinite(meta?.height) ? Number(meta.height) : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
 export interface ImageGetOptions {
   onReady?: () => void;
   /** Texto mostrado si la imagen no puede prepararse. */
@@ -75,10 +88,10 @@ export class ImageService {
 
   /**
    * Devuelve la representación disponible en este instante. Si la imagen aún
-   * no está lista, arranca la descarga y devuelve un bloque vacío.
+   * no está lista, arranca la descarga HD en segundo plano y devuelve un bloque vacío.
    */
   public static get(url: string | undefined, box: ImageBox, options: ImageGetOptions = {}): ImageVisual {
-    if (!url) return textVisual('error', clampBox(box), 'Esta historia no tiene portada asociada.');
+    if (!url) return textVisual('error', clampBox(box), 'No hay imagen asociada.');
 
     const safeBox = clampBox(box);
     const graphics = getTerminalGraphics();
@@ -124,7 +137,7 @@ export class ImageService {
         storeMemory(key, visual);
         failed.delete(key);
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'No se pudo preparar la portada.';
+        const message = error instanceof Error ? error.message : 'No se pudo preparar la imagen.';
         failed.set(key, { message, at: Date.now() });
         storeMemory(key, textVisual('error', safeBox, message));
       } finally {
@@ -139,21 +152,42 @@ export class ImageService {
     return textVisual('pending', safeBox, 'Cargando imagen…');
   }
 
+  /**
+   * Desuscribe un callback de todas las descargas pendientes (al cerrar una vista).
+   */
+  public static unsubscribe(callback: () => void): void {
+    for (const job of pending.values()) {
+      job.callbacks.delete(callback);
+    }
+  }
+
   private static async prepare(url: string, box: ImageBox, protocol: 'sixel' | 'kitty' | 'iterm2' | 'unicode'): Promise<ImageVisual> {
     const isGraphics = protocol !== 'unicode';
     const pixelsWide = isGraphics ? box.columns * CELL_WIDTH_PX : box.columns;
     const pixelsHigh = isGraphics ? box.rows * CELL_HEIGHT_PX : box.rows * 2;
-    const targetPixels = Math.min(1024, Math.max(256, pixelsWide));
+    const targetPixels = Math.min(2048, Math.max(512, pixelsWide));
     const fetched = await this.fetchWithRetry(url, targetPixels);
 
     if (!fetched.ok) {
       return textVisual('error', box, fetched.error);
     }
 
+    const sourceDims = fetched.width && fetched.height
+      ? { width: fetched.width, height: fetched.height }
+      : await readSourceDimensions(fetched.bytes);
+
     if (!isGraphics) {
       const rgba = await prepareRgba(fetched.bytes, pixelsWide, pixelsHigh);
       const lines = renderUnicodeBlock(rgba, box.columns, box.rows);
-      return { kind: 'unicode', lines, sourcePath: fetched.path, fromCache: fetched.fromCache };
+      return {
+        kind: 'unicode',
+        lines,
+        sourcePath: fetched.path,
+        resolvedUrl: fetched.sourceUrl,
+        sourceWidth: sourceDims.width,
+        sourceHeight: sourceDims.height,
+        fromCache: fetched.fromCache,
+      };
     }
 
     const prepared = await preparePng(fetched.bytes, pixelsWide, pixelsHigh);
@@ -169,6 +203,11 @@ export class ImageService {
         widthCells,
         heightCells,
         sourcePath: fetched.path,
+        resolvedUrl: fetched.sourceUrl,
+        sourceWidth: sourceDims.width,
+        sourceHeight: sourceDims.height,
+        renderedWidth: rgba.width,
+        renderedHeight: rgba.height,
         fromCache: fetched.fromCache,
       };
     }
@@ -182,27 +221,30 @@ export class ImageService {
       widthCells,
       heightCells,
       sourcePath: fetched.path,
+      resolvedUrl: fetched.sourceUrl,
+      sourceWidth: sourceDims.width,
+      sourceHeight: sourceDims.height,
+      renderedWidth: prepared.width,
+      renderedHeight: prepared.height,
       fromCache: fetched.fromCache,
     };
   }
 
   private static async fetchWithRetry(url: string, targetPixels: number): Promise<ImageFetchResult> {
-    // El fetcher ya reutiliza la caché. Solo se reintenta un fallo de red
-    // transitorio; una URL rechazada o un HTTP 404 no mejora al repetirse.
-    const first = await ImageFetcher.fetch(url, { targetPixels });
+    const first = await ImageFetcher.fetchBest(url, { targetPixels });
     if (first.ok) return first;
     if (!/No se pudo descargar|tiempo de espera/.test(first.error)) return first;
-    return ImageFetcher.fetch(url, { targetPixels });
+    return ImageFetcher.fetchBest(url, { targetPixels });
   }
 
-  /** Descarga (o recupera de caché) el archivo original para el visor del sistema. */
-  public static async ensureLocalFile(url: string, targetPixels = 512): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+  /** Descarga (o recupera de caché) el archivo en su máxima resolución real para el visor del sistema. */
+  public static async ensureLocalFile(url: string, targetPixels = 1024): Promise<{ ok: true; path: string; width?: number; height?: number } | { ok: false; error: string }> {
     try {
-      const result = await ImageFetcher.fetch(url, { targetPixels, cache: new ImageDiskCache() });
+      const result = await ImageFetcher.fetchBest(url, { targetPixels, cache: new ImageDiskCache() });
       if (!result.ok) return { ok: false, error: result.error };
-      return { ok: true, path: result.path };
+      return { ok: true, path: result.path, width: result.width, height: result.height };
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : 'No se pudo descargar la portada.' };
+      return { ok: false, error: error instanceof Error ? error.message : 'No se pudo descargar la imagen.' };
     }
   }
 

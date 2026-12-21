@@ -6,6 +6,28 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ---
 
+## [0.0.7] - 2026-12-21
+
+### Corregido
+- **Renderizado ANSI estable y sin duplicaciones**: `AnsiRenderer` ahora desdobla saltos de línea incrustados (`\n`/`\r`), posiciona explícitamente cada fila (`\x1b[row;1H`), cierra estilos antes de `\x1b[K` (`\x1b[0m\x1b[K`), utiliza salida sincronizada (`\x1b[?2026h`/`\x1b[?2026l`) y recorta colocaciones gráficas fuera del viewport útil.
+- **Cálculo real de ancho de columnas**: `visibleLength`, `truncate`, `truncateAnsi` y `wrapText` contemplan secuencias OSC/APC/DCS, emojis, caracteres anchos CJK y pares sustitutos UTF-16.
+- **Selección inequívoca**: nuevo `selectionStyle()` con fondo cálido de alto contraste en terminales TrueColor y modo inverso (`\x1b[7m`) en terminales básicas para menús, resultados, biblioteca, historias, capítulos y configuración.
+- **Sin doble renderizado tras transiciones**: `AppShell` evita redibujar dos veces cuando `handleKey()` navega a otra vista, y las vistas cancelan callbacks de imagen al cerrarse (`onLeave`).
+- **Imágenes HD reales e imágenes de capítulos**:
+  - `isWattpadImageUrl()` admite ahora el proxy oficial de imágenes dentro de capítulos (`https://img.wattpad.com/{sha1}/{hex}`, sin extensión de archivo), manteniendo HTTPS y la validación estricta de dominios/redirecciones.
+  - `getHighResCandidates()` e `ImageFetcher.fetchBest()` priorizan variantes HD reales comprobadas en Wattpad (portadas `256→512` hasta 512×800 y avatares `128→512/256` hasta 512×512), con deduplicación de descargas simultáneas y caché con dimensiones reales.
+  - `ProfileView` muestra el avatar real en alta resolución, ajusta descripciones multilínea y soporta `backgroundUrl` en la vista previa (`V`).
+  - `StoryReaderView` extrae de forma segura bloques ordenados de texto e imágenes (`parseChapterBlocks`), descarta etiquetas peligrosas/URLs externas, deduplica consecutivas y renderiza imágenes en su posición original respetando los límites del viewport.
+- **Navegación real de partes en el lector**: corregido el fallo por el que pulsar `→` permanecía en la parte 1 (el endpoint `storytext` ignora `page`). Ahora `→`/`←` avanzan y retroceden usando los IDs reales de `details.parts`, con estado atómico (ID, título, índice, contenido y scroll), protección contra respuestas obsoletas y límites claros en la primera y última parte.
+
+### Añadido
+- **Scroll con la rueda del mouse (SGR Mouse Mode)**: `TerminalAdapter` activa `\x1b[?1000h\x1b[?1006h` en terminales interactivas (desactivable con `WATTPAD_MOUSE=0` o `TERM=dumb`) y lo restaura siempre al salir o ante señales/errores. `KeyboardListener` interpreta ráfagas coalescidas, secuencias divididas y eventos SGR sin convertirlos en texto.
+- Soporte de rueda del mouse en el lector (scroll vertical de 3 líneas con límites), menú principal, búsqueda, detalles, perfil, biblioteca, mis historias, capítulos, actividad, configuración y paleta de comandos.
+- Atajos `PageUp`, `PageDown`, `Home`, `End` y barra de progreso porcentual en el lector.
+- 21 nuevas pruebas automatizadas para renderizado diferencial/ancho real, mouse SGR/ráfagas, URLs HD/proxy de capítulos y navegación de partes/scroll en el lector (104 pruebas en total).
+
+---
+
 ## [0.0.6] - 2026-12-13
 
 ### Añadido
