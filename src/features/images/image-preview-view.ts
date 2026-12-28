@@ -5,9 +5,9 @@ import { SessionManager } from '../../auth/session/session-manager';
 import { COLORS } from '../../shared/constants/colors.constants';
 import { ImagePlacement } from '../../shared/types/image.types';
 import { presentImage } from './image-presenter';
-import { ImageService } from '../../infrastructure/images/image-service';
+import { ImageService, ImageKind } from '../../infrastructure/images/image-service';
 import { openExternalUrl, openLocalImageFile } from '../../platform/browser/open-external';
-import { fitLines } from '../../platform/terminal/layout/terminal-layout';
+import { composeViewFrame, resolveViewport, ScrollState } from '../../platform/terminal/layout/viewport';
 import { truncate } from '../../shared/utils/ansi';
 
 export interface ImagePreviewSource {
@@ -16,12 +16,15 @@ export interface ImagePreviewSource {
   coverUrl?: string;
   avatarUrl?: string;
   storyUrl?: string;
+  /** Tipo real de la imagen principal (portada, fondo de perfil, ilustración de capítulo...). */
+  kind?: ImageKind;
 }
 
 /**
  * Vista previa ampliada de una imagen real de Wattpad (portada, avatar,
  * fondo de perfil o ilustración de capítulo). Muestra la resolución real
- * devuelta por el servidor y el protocolo de renderizado efectivo.
+ * devuelta por el servidor, el protocolo efectivo y el diagnóstico completo
+ * del pipeline (decoder, algoritmo, geometría de celda, colores y calidad).
  */
 export class ImagePreviewView implements ViewInterface {
   public id = 'image-preview' as const;
@@ -30,6 +33,7 @@ export class ImagePreviewView implements ViewInterface {
   private graphics: ImagePlacement[] = [];
   private lastBox = { columns: 40, rows: 16 };
   private active = true;
+  private scroll = new ScrollState();
 
   private readonly onImageReady = (): void => {
     if (this.active) this.onUpdate();
@@ -60,69 +64,108 @@ export class ImagePreviewView implements ViewInterface {
     return this.mode === 'cover' ? 'Imagen principal' : 'Avatar de perfil';
   }
 
+  private currentKind(): ImageKind {
+    if (this.mode === 'avatar') return 'avatar';
+    const kind = this.source.kind;
+    return !kind || kind === 'avatar' || kind === 'unknown' ? 'cover' : kind;
+  }
+
   public render(width: number, height: number): string[] {
     this.graphics = [];
-    const safeHeight = Math.max(12, height);
-    const footerHeight = 3;
+    const viewport = resolveViewport(width, height);
+    const { compact } = viewport;
 
-    const top = [
-      ...HeaderComponent.render({ width, connectedUser: SessionManager.getUsername() }),
-      `  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Vista previa de imagen${COLORS.RESET}`,
-      `  ${COLORS.TEXT_MUTED}${this.currentLabel()}${COLORS.RESET} · ${truncate(this.source.title, Math.max(16, width - 30))}`,
-      ...(this.source.subtitle ? [`  ${COLORS.TEXT_DIM}${truncate(this.source.subtitle, Math.max(16, width - 6))}${COLORS.RESET}`] : []),
-      '',
+    const top: string[] = [
+      ...HeaderComponent.render({ width, connectedUser: SessionManager.getUsername(), height }),
+      `  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Vista previa de imagen${COLORS.RESET} ${COLORS.TEXT_MUTED}· ${this.currentLabel()}${COLORS.RESET} · ${truncate(this.source.title, Math.max(12, width - 34))}`,
     ];
+    if (!compact && this.source.subtitle) {
+      top.push(`  ${COLORS.TEXT_DIM}${truncate(this.source.subtitle, Math.max(16, width - 6))}${COLORS.RESET}`);
+    }
 
-    const bodyStartRow = top.length;
-    const bodyHeight = Math.max(6, safeHeight - 1 - bodyStartRow - footerHeight);
-    const infoRows = this.statusMessage ? 4 : 3;
+    const actions = ['↑↓ Scroll', 'Esc Volver', 'O Visor del sistema', 'R Reintentar'];
+    if (this.source.coverUrl && this.source.avatarUrl) actions.push('A Alternar imagen');
+    if (this.source.storyUrl) actions.push('W Abrir en Wattpad');
+    const footer = FooterComponent.render(actions, width, height);
+    const bodyRows = Math.max(1, viewport.frameRows - top.length - footer.length);
+
+    const innerWidth = Math.max(16, width - 6);
+    const diagShare = bodyRows >= 14 ? Math.max(4, Math.floor(bodyRows * 0.65)) : bodyRows >= 8 ? bodyRows - 4 : Math.max(2, bodyRows - 2);
+    const boxRows = Math.max(2, Math.min(32, diagShare));
+    const maxColumns = Math.max(8, Math.min(72, width - 8));
     const box = {
-      columns: Math.max(8, Math.min(72, width - 8)),
-      rows: Math.max(4, Math.min(34, bodyHeight - infoRows)),
+      columns: maxColumns,
+      rows: boxRows,
     };
     this.lastBox = box;
 
-    const block = presentImage(this.currentUrl(), box, { onReady: this.onImageReady });
-    const body: string[] = [...block.lines];
+    const block = presentImage(this.currentUrl(), box, { onReady: this.onImageReady, kind: this.currentKind() });
+    const imageLines = block.lines.slice(0, boxRows);
+    while (imageLines.length < boxRows) imageLines.push(' '.repeat(box.columns));
 
-    if (block.placement && bodyStartRow + block.placement.heightCells <= bodyStartRow + bodyHeight) {
-      this.graphics.push({ ...block.placement, row: bodyStartRow, column: 3 });
+    const bodyStartRow = top.length;
+    const placementRows = Math.min(boxRows, block.placement?.heightCells ?? 0);
+    if (block.placement && placementRows > 0 && bodyStartRow + placementRows <= bodyStartRow + bodyRows) {
+      this.graphics.push({
+        ...block.placement,
+        heightCells: placementRows,
+        row: bodyStartRow,
+        column: 3,
+      });
     }
 
     const graphicsInfo = ImageService.getGraphicsInfo();
     const protocolLabel = graphicsInfo.supportsInlineImages
       ? graphicsInfo.protocol.toUpperCase()
-      : graphicsInfo.canRenderUnicode ? 'Unicode/ANSI' : 'sin imágenes integradas';
-    const srcRes = block.sourceWidth && block.sourceHeight
-      ? ` · origen ${block.sourceWidth}×${block.sourceHeight} px`
-      : '';
-    const dstRes = block.renderedWidth && block.renderedHeight
-      ? ` · terminal ${block.renderedWidth}×${block.renderedHeight} px`
-      : '';
-    body.push(`  ${COLORS.TEXT_DIM}Protocolo: ${protocolLabel}${graphicsInfo.isWindowsTerminal ? ' (Windows Terminal)' : ''}${srcRes}${dstRes}${COLORS.RESET}`);
-
+      : graphicsInfo.canRenderUnicode ? 'Unicode/ANSI (fallback)' : 'sin imágenes integradas';
+    const diag: string[] = [];
+    const srcRes = block.sourceWidth && block.sourceHeight ? `${block.sourceWidth}×${block.sourceHeight} px` : 'no declarada';
+    const dstRes = block.renderedWidth && block.renderedHeight ? `${block.renderedWidth}×${block.renderedHeight} px` : 'no disponible';
+    diag.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Diagnóstico de imagen${COLORS.RESET}`);
+    diag.push(`  ${COLORS.TEXT_DIM}Protocolo: ${protocolLabel}${graphicsInfo.isWindowsTerminal ? ' (Windows Terminal)' : ''} · Fuente: ${graphicsInfo.source}${COLORS.RESET}`);
+    diag.push(`  ${COLORS.TEXT_DIM}Origen: ${srcRes}${block.imageFormat ? ` · formato ${block.imageFormat.toUpperCase()}` : ''}${block.decoder ? ` · decoder ${block.decoder}` : ''}${COLORS.RESET}`);
+    diag.push(`  ${COLORS.TEXT_DIM}Renderizado: ${dstRes}${block.fromCache !== undefined ? ` · ${block.fromCache ? 'caché local' : 'descarga de red'}` : ''}${COLORS.RESET}`);
+    if (block.cellWidthPx && block.cellHeightPx) {
+      diag.push(`  ${COLORS.TEXT_DIM}Celda: ${block.cellWidthPx}×${block.cellHeightPx} px (${block.cellGeometrySource || 'estimada'})${COLORS.RESET}`);
+    }
+    if (block.algorithm || block.colors !== undefined || block.quality) {
+      const parts: string[] = [];
+      if (block.algorithm) parts.push(`algoritmo ${block.algorithm}`);
+      if (block.colors !== undefined) parts.push(`colores ${block.colors}`);
+      if (block.quality) parts.push(`calidad ${block.quality}`);
+      diag.push(`  ${COLORS.TEXT_DIM}Pipeline: ${parts.join(' · ')}${COLORS.RESET}`);
+    }
+    if (block.limitations) {
+      diag.push(`  ${COLORS.TEXT_DIM}Limitaciones: ${block.limitations}${COLORS.RESET}`);
+    }
     if (block.status === 'pending') {
-      body.push(`  ${COLORS.ORANGE}Descargando mejor resolución disponible de Wattpad…${COLORS.RESET}`);
+      diag.push(`  ${COLORS.ORANGE}Descargando mejor resolución disponible de Wattpad…${COLORS.RESET}`);
     } else if (block.status === 'graphics') {
-      body.push(`  ${COLORS.SUCCESS}${block.message || 'Imagen real de Wattpad'}${COLORS.RESET}`);
+      diag.push(`  ${COLORS.SUCCESS}${block.message || 'Imagen real de Wattpad'}${COLORS.RESET}`);
     } else if (block.status === 'unicode') {
-      body.push(`  ${COLORS.INFO}${block.message || 'Vista previa Unicode'}${COLORS.RESET}`);
+      diag.push(`  ${COLORS.INFO}${block.message || 'Vista previa Unicode (fallback, no imagen nativa)'}${COLORS.RESET}`);
     } else if (block.status === 'empty') {
-      body.push(`  ${COLORS.TEXT_MUTED}${block.message || 'Sin imagen disponible.'}${COLORS.RESET}`);
+      diag.push(`  ${COLORS.TEXT_MUTED}${block.message || 'Sin imagen disponible.'}${COLORS.RESET}`);
     } else {
-      body.push(`  ${COLORS.WARNING}${truncate(block.message || 'No se pudo preparar la imagen.', Math.max(20, width - 6))}${COLORS.RESET}`);
+      diag.push(`  ${COLORS.WARNING}${truncate(block.message || 'No se pudo preparar la imagen.', Math.max(20, width - 6))}${COLORS.RESET}`);
     }
-
     if (this.statusMessage) {
-      body.push(`  ${COLORS.INFO}${truncate(this.statusMessage, Math.max(20, width - 6))}${COLORS.RESET}`);
+      diag.push(`  ${COLORS.INFO}${truncate(this.statusMessage, Math.max(20, width - 6))}${COLORS.RESET}`);
     }
 
-    const actions = ['Esc Volver', 'O Visor del sistema', 'R Reintentar'];
-    if (this.source.coverUrl && this.source.avatarUrl) actions.push('A Alternar imagen');
-    if (this.source.storyUrl) actions.push('W Abrir en Wattpad');
+    const diagRows = Math.max(0, bodyRows - imageLines.length);
+    const visibleDiag: string[] = [];
+    if (diagRows > 0) {
+      this.scroll.update(diag.length, diagRows);
+      const start = Math.max(0, this.scroll.offset);
+      visibleDiag.push(...diag.slice(start, start + diagRows));
+      while (visibleDiag.length < diagRows) visibleDiag.push('');
+    } else {
+      this.scroll.update(0, 1);
+    }
 
-    const footer = FooterComponent.render(actions, width);
-    return fitLines([...top, ...fitLines(body, bodyHeight), ...footer], Math.max(8, safeHeight - 1));
+    const body = [...imageLines, ...visibleDiag].slice(0, bodyRows);
+    return composeViewFrame({ width, height, header: top, body, footer, fill: true });
   }
 
   public getGraphics(): ImagePlacement[] {
@@ -138,6 +181,7 @@ export class ImagePreviewView implements ViewInterface {
       const url = this.currentUrl();
       if (url) ImageService.invalidate(url);
       this.statusMessage = 'Reintentando descarga en máxima resolución…';
+      this.scroll.reset();
       this.onUpdate();
       return;
     }
@@ -145,6 +189,7 @@ export class ImagePreviewView implements ViewInterface {
       if (this.source.coverUrl && this.source.avatarUrl) {
         this.mode = this.mode === 'cover' ? 'avatar' : 'cover';
         this.statusMessage = `Mostrando ${this.currentLabel().toLowerCase()}.`;
+        this.scroll.reset();
         this.onUpdate();
       }
       return;
@@ -184,6 +229,8 @@ export class ImagePreviewView implements ViewInterface {
         this.statusMessage = error instanceof Error ? error.message : 'No se pudo abrir la imagen.';
       }
       this.onUpdate();
+      return;
     }
+    this.scroll.handleKey(event.key);
   }
 }

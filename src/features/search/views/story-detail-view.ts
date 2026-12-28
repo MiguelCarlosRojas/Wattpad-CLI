@@ -14,13 +14,15 @@ import { ImagePlacement } from '../../../shared/types/image.types';
 import { presentImage } from '../../images/image-presenter';
 import { ImageService } from '../../../infrastructure/images/image-service';
 import { composeSideBySide } from '../../../shared/utils/layout';
-import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
+import { composeViewFrame, resolveViewport, ScrollState } from '../../../platform/terminal/layout/viewport';
 import { truncate, wrapText } from '../../../shared/utils/ansi';
 
 export class StoryDetailView implements ViewInterface {
   public id = 'story-detail' as const;
   private story: SearchResultItem;
   private selectedIndex = 0;
+  private lastRevealedIndex = 0;
+  private scroll = new ScrollState();
   private statusMessage = '';
   private details: WattpadStoryDetails | null = null;
   private graphics: ImagePlacement[] = [];
@@ -90,14 +92,17 @@ export class StoryDetailView implements ViewInterface {
 
   public render(width: number, height: number): string[] {
     this.graphics = [];
-    const safeHeight = Math.max(12, height);
-    const footerHeight = 3;
+    const viewport = resolveViewport(width, height);
+    const { compact } = viewport;
     const user = SessionManager.getUsername();
 
-    const top = HeaderComponent.render({ width, connectedUser: user });
+    const top = HeaderComponent.render({ width, connectedUser: user, height });
     const bodyStartRow = top.length;
-    const bodyHeight = Math.max(4, safeHeight - 1 - bodyStartRow - footerHeight);
-    const body: string[] = [];
+    const hints = ['↑↓ Navegar', 'PgUp/PgDn Scroll', 'Enter Seleccionar', 'V Portada/Avatar', 'Esc Volver'];
+    const footer = FooterComponent.render(hints, width, height);
+    const bodyHeight = Math.max(1, viewport.frameRows - top.length - footer.length);
+    const bodyContent: string[] = [];
+    const pendingPlacements: Array<{ placement: Omit<ImagePlacement, 'row' | 'column'>; contentRow: number }> = [];
 
     const infoLines: string[] = [
       `${COLORS.BOLD}${COLORS.ORANGE}${truncate(this.story.title, Math.max(16, width - 28))}${COLORS.RESET}`,
@@ -111,10 +116,10 @@ export class StoryDetailView implements ViewInterface {
 
     if (width >= 76) {
       const coverBox = { columns: 18, rows: 7 };
-      const cover = presentImage(this.coverUrl(), coverBox, { onReady: this.onImageReady });
+      const cover = presentImage(this.coverUrl(), coverBox, { onReady: this.onImageReady, kind: 'cover' });
       const avatarUrl = this.avatarUrl();
       const avatarBox = { columns: 8, rows: 3 };
-      const avatar = avatarUrl ? presentImage(avatarUrl, avatarBox, { onReady: this.onImageReady }) : null;
+      const avatar = avatarUrl ? presentImage(avatarUrl, avatarBox, { onReady: this.onImageReady, kind: 'avatar' }) : null;
       const left = [...cover.lines, ...(avatar ? ['', ...avatar.lines] : [])].map((line) => `  ${line}`);
 
       const resMeta = cover.sourceWidth && cover.sourceHeight
@@ -128,7 +133,7 @@ export class StoryDetailView implements ViewInterface {
         infoLines.push(`${COLORS.WARNING}${truncate(cover.message || 'Portada no disponible', Math.max(16, width - 30))}${COLORS.RESET}`);
       }
 
-      const startRow = bodyStartRow + body.length;
+      const startRow = bodyContent.length;
       const synopsisLines = wrapText(this.story.description || 'Sin sinopsis.', Math.max(20, width - coverBox.columns - 8)).slice(0, 5);
       const rightPanel = [
         ...infoLines,
@@ -136,32 +141,56 @@ export class StoryDetailView implements ViewInterface {
         `${COLORS.BOLD}${COLORS.TEXT_MAIN}Sinopsis:${COLORS.RESET}`,
         ...synopsisLines.map((line) => `${COLORS.TEXT_MUTED}${line}${COLORS.RESET}`),
       ];
-      body.push(...composeSideBySide(left, coverBox.columns + 2, rightPanel, 2));
+      bodyContent.push(...composeSideBySide(left, coverBox.columns + 2, rightPanel, 2));
 
-      if (cover.placement && startRow + cover.placement.heightCells <= bodyStartRow + bodyHeight) {
-        this.graphics.push({ ...cover.placement, row: startRow, column: 2 });
+      if (cover.placement) {
+        pendingPlacements.push({ placement: cover.placement, contentRow: startRow });
       }
-      if (avatar?.placement && startRow + coverBox.rows + 1 + avatar.placement.heightCells <= bodyStartRow + bodyHeight) {
-        this.graphics.push({ ...avatar.placement, row: startRow + coverBox.rows + 1, column: 2 });
+      if (avatar?.placement) {
+        pendingPlacements.push({ placement: avatar.placement, contentRow: startRow + coverBox.rows + 1 });
       }
     } else {
-      body.push(...infoLines.map((l) => `  ${l}`));
-      body.push('');
-      for (const line of wrapText(this.story.description || 'Sin sinopsis.', Math.max(20, width - 6)).slice(0, 4)) {
-        body.push(`  ${COLORS.TEXT_MUTED}${line}${COLORS.RESET}`);
+      bodyContent.push(...infoLines.map((l) => `  ${l}`));
+      bodyContent.push('');
+      for (const line of wrapText(this.story.description || 'Sin sinopsis.', Math.max(20, width - 6)).slice(0, compact ? 3 : 4)) {
+        bodyContent.push(`  ${COLORS.TEXT_MUTED}${line}${COLORS.RESET}`);
       }
     }
 
-    body.push('');
     if (this.statusMessage) {
-      body.push(`  ${COLORS.TEXT_DIM}${truncate(this.statusMessage, Math.max(16, width - 6))}${COLORS.RESET}`);
+      bodyContent.push('');
+      bodyContent.push(`  ${COLORS.TEXT_DIM}${truncate(this.statusMessage, Math.max(16, width - 6))}${COLORS.RESET}`);
     }
-    body.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Acciones:${COLORS.RESET}`);
-    const compactMenu = bodyHeight - body.length < this.items.length * 3;
-    body.push(...MenuListComponent.render(this.items, this.selectedIndex, { indent: 2, extraSpacing: !compactMenu }));
+    bodyContent.push('');
+    bodyContent.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Acciones:${COLORS.RESET}`);
+    const extraSpacing = bodyHeight >= 24;
+    const menuStart = bodyContent.length;
+    bodyContent.push(...MenuListComponent.render(this.items, this.selectedIndex, { indent: 2, extraSpacing }));
 
-    const footer = FooterComponent.render(['↑↓ Navegar', 'Enter Seleccionar', 'V Portada/Avatar', 'Esc Volver'], width);
-    return fitLines([...top, ...fitLines(body, bodyHeight), ...footer], Math.max(8, safeHeight - 1));
+    this.scroll.update(bodyContent.length, bodyHeight);
+    if (this.selectedIndex !== this.lastRevealedIndex) {
+      let offset = 0;
+      for (let i = 0; i < this.selectedIndex && i < this.items.length; i++) {
+        offset += 1 + (this.items[i]!.subtitle ? 1 : 0) + (extraSpacing && i < this.items.length - 1 ? 1 : 0);
+      }
+      const span = 1 + (this.items[this.selectedIndex]?.subtitle ? 1 : 0);
+      const selectedLine = menuStart + offset;
+      if (selectedLine < this.scroll.offset) this.scroll.scrollTo(selectedLine);
+      else if (selectedLine + span > this.scroll.offset + bodyHeight) {
+        this.scroll.scrollTo(selectedLine + span - bodyHeight);
+      }
+      this.lastRevealedIndex = this.selectedIndex;
+    }
+
+    for (const pending of pendingPlacements) {
+      const screenRow = bodyStartRow + (pending.contentRow - this.scroll.offset);
+      if (screenRow >= bodyStartRow && screenRow + pending.placement.heightCells <= bodyStartRow + bodyHeight) {
+        this.graphics.push({ ...pending.placement, row: screenRow, column: 2 });
+      }
+    }
+
+    const body = bodyContent.slice(this.scroll.offset, this.scroll.offset + bodyHeight);
+    return composeViewFrame({ width, height, header: top, body, footer, fill: true });
   }
 
   public getGraphics(): ImagePlacement[] {
@@ -177,10 +206,16 @@ export class StoryDetailView implements ViewInterface {
       this.onPreview(this.avatarUrl());
       return;
     }
+    if (event.key === 'pageup' || event.key === 'pagedown' || event.key === 'home' || event.key === 'end') {
+      this.scroll.handleKey(event.key);
+      return;
+    }
     if (event.key === 'up' || event.key === 'wheel-up') {
-      this.selectedIndex = (this.selectedIndex - 1 + this.items.length) % this.items.length;
+      const delta = event.key === 'wheel-up' ? 3 : 1;
+      this.selectedIndex = (this.selectedIndex - delta + this.items.length) % this.items.length;
     } else if (event.key === 'down' || event.key === 'wheel-down') {
-      this.selectedIndex = (this.selectedIndex + 1) % this.items.length;
+      const delta = event.key === 'wheel-down' ? 3 : 1;
+      this.selectedIndex = (this.selectedIndex + delta) % this.items.length;
     } else if (event.key === 'escape') {
       this.onBack();
     } else if (event.key === 'enter') {

@@ -9,7 +9,7 @@ import { ImagePlacement } from '../../../shared/types/image.types';
 import { presentImage } from '../../images/image-presenter';
 import { ImageService } from '../../../infrastructure/images/image-service';
 import { isWattpadImageUrl } from '../../../infrastructure/images/image-source';
-import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
+import { composeViewFrame, isScrollKey, resolveViewport, ScrollState, selectionWindow } from '../../../platform/terminal/layout/viewport';
 import { truncate, wrapText } from '../../../shared/utils/ansi';
 
 export type ChapterBlock =
@@ -121,10 +121,12 @@ interface ReaderDocumentLine {
   placementRowOffset?: number;
 }
 
+import type { ImageKind } from '../../../infrastructure/images/image-service';
 export interface ChapterImagePreviewPayload {
   title: string;
   subtitle?: string;
   coverUrl: string;
+  kind?: ImageKind;
 }
 
 export class StoryReaderView implements ViewInterface {
@@ -136,9 +138,9 @@ export class StoryReaderView implements ViewInterface {
   private currentPartIndex = -1;
   private currentPart: WattpadStoryPart | null = null;
   private chapterBlocks: ChapterBlock[] = [];
-  private scrollOffset = 0;
-  private maxScroll = 0;
+  private scroll = new ScrollState();
   private lastViewportRows = 12;
+  private lastPartListRows = 8;
 
   private loading = false;
   private errorMessage = '';
@@ -198,7 +200,7 @@ export class StoryReaderView implements ViewInterface {
       currentPartId: this.currentPart?.id ?? null,
       currentPartTitle: this.currentPart?.title ?? null,
       totalParts: this.details?.parts.length ?? 0,
-      scrollOffset: this.scrollOffset,
+      scrollOffset: this.scroll.offset,
       loading: this.loading,
       errorMessage: this.errorMessage,
       blocks: this.chapterBlocks,
@@ -270,7 +272,8 @@ export class StoryReaderView implements ViewInterface {
     this.currentPart = part;
     this.selectedIndex = index;
     this.chapterBlocks = blocks;
-    this.scrollOffset = 0;
+    this.scroll.reset();
+    this.scroll.update(0, this.lastViewportRows);
     this.errorMessage = '';
 
     const imageCount = blocks.filter((b) => b.type === 'image').length;
@@ -289,8 +292,7 @@ export class StoryReaderView implements ViewInterface {
   }
 
   public scrollBy(delta: number): void {
-    const next = Math.max(0, Math.min(this.maxScroll, this.scrollOffset + delta));
-    this.scrollOffset = next;
+    this.scroll.scrollBy(delta);
   }
 
   private buildDocumentLines(width: number, maxImageRows: number): ReaderDocumentLine[] {
@@ -312,7 +314,7 @@ export class StoryReaderView implements ViewInterface {
           ? Math.round((boxCols * (block.height / block.width)) / 2)
           : 10;
         const boxRows = Math.max(4, Math.min(maxImageRows, desiredRows));
-        const presented = presentImage(block.url, { columns: boxCols, rows: boxRows }, { onReady: this.onImageReady });
+        const presented = presentImage(block.url, { columns: boxCols, rows: boxRows }, { onReady: this.onImageReady, kind: 'chapter' });
 
         const realDims = presented.sourceWidth && presented.sourceHeight
           ? `${presented.sourceWidth}×${presented.sourceHeight} px`
@@ -350,97 +352,89 @@ export class StoryReaderView implements ViewInterface {
 
   public render(width: number, height: number): string[] {
     this.graphics = [];
-    const safeHeight = Math.max(12, height);
-    const footerHeight = 3;
-    const header = HeaderComponent.render({ width, connectedUser: SessionManager.getUsername() });
+    const viewport = resolveViewport(width, height);
+    const { compact } = viewport;
+    const header = HeaderComponent.render({ width, connectedUser: SessionManager.getUsername(), height });
     const title = this.details?.title || this.fallbackTitle;
     const top: string[] = [
       ...header,
-      `  ${COLORS.BOLD}${COLORS.ORANGE}${truncate(title, Math.max(16, width - 6))}${COLORS.RESET}`,
+      `  ${COLORS.BOLD}${COLORS.ORANGE}${truncate(title, Math.max(12, width - 6))}${COLORS.RESET}`,
     ];
 
     if (this.currentPart && this.details) {
       const partLabel = this.currentPart.title || `Parte ${this.currentPartIndex + 1}`;
       const progress = `Parte ${this.currentPartIndex + 1} de ${this.details.parts.length}`;
-      top.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}${truncate(partLabel, Math.max(14, width - 22))}${COLORS.RESET}  ${COLORS.TEXT_MUTED}· ${progress}${COLORS.RESET}`);
+      top.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}${truncate(partLabel, Math.max(12, width - 22))}${COLORS.RESET}  ${COLORS.TEXT_MUTED}· ${progress}${COLORS.RESET}`);
     }
     if (this.statusMessage) {
       const statusColor = this.errorMessage ? COLORS.WARNING : COLORS.TEXT_DIM;
       top.push(`  ${statusColor}${truncate(this.statusMessage, Math.max(16, width - 6))}${COLORS.RESET}`);
     }
-    top.push('');
+    if (!compact) top.push('');
 
     const bodyStartRow = top.length;
-    const bodyHeight = Math.max(3, safeHeight - 1 - bodyStartRow - footerHeight);
-    this.lastViewportRows = bodyHeight;
+    const hasImages = Boolean(this.currentPart && this.chapterBlocks.some((b) => b.type === 'image'));
+    const footerHints = this.currentPart
+      ? [
+        '↑↓ Desplazar',
+        'PgUp/PgDn',
+        '← Anterior',
+        '→ Siguiente',
+        ...(hasImages && this.onPreviewImage ? ['V Imagen'] : []),
+        'R Recargar',
+        'Esc Capítulos',
+      ]
+      : ['↑↓ Elegir', 'PgUp/PgDn', 'Enter Leer', 'R Actualizar', 'Esc Volver'];
+    const footer = FooterComponent.render(footerHints, width, height);
+    const bodyRows = Math.max(1, viewport.frameRows - top.length - footer.length);
+    this.lastViewportRows = bodyRows;
 
-    const body: string[] = [];
+    const content: string[] = [];
+    const placements: Array<{ placement: Omit<ImagePlacement, 'row' | 'column'>; docRow: number }> = [];
 
     if (this.loading) {
-      body.push(`  ${COLORS.ORANGE}Consultando Wattpad…${COLORS.RESET}`);
+      content.push(`  ${COLORS.ORANGE}Consultando Wattpad…${COLORS.RESET}`);
     } else if (!this.details) {
-      body.push(`  ${COLORS.WARNING}Los capítulos no están disponibles porque falló la consulta de detalles.${COLORS.RESET}`);
-      if (this.errorMessage) body.push(`  ${COLORS.TEXT_MUTED}${truncate(this.errorMessage, Math.max(16, width - 6))}${COLORS.RESET}`);
+      content.push(`  ${COLORS.WARNING}Los capítulos no están disponibles porque falló la consulta de detalles.${COLORS.RESET}`);
+      if (this.errorMessage) content.push(`  ${COLORS.TEXT_MUTED}${truncate(this.errorMessage, Math.max(16, width - 6))}${COLORS.RESET}`);
     } else if (this.currentPart) {
-      const maxImageRows = Math.max(4, Math.min(12, bodyHeight - 2));
+      const maxImageRows = Math.max(4, Math.min(12, bodyRows - 2));
       const docLines = this.buildDocumentLines(width, maxImageRows);
-      this.maxScroll = Math.max(0, docLines.length - bodyHeight);
-      if (this.scrollOffset > this.maxScroll) this.scrollOffset = this.maxScroll;
-
-      const slice = docLines.slice(this.scrollOffset, this.scrollOffset + bodyHeight);
-      for (let i = 0; i < slice.length; i++) {
-        const docLine = slice[i]!;
-        body.push(docLine.text);
-        if (docLine.placement && docLine.placementRowOffset !== undefined) {
-          const screenRow = bodyStartRow + i;
-          // Solo emitir la imagen si entra completamente en el área visible del lector.
-          if (screenRow >= bodyStartRow && screenRow + docLine.placement.heightCells <= bodyStartRow + bodyHeight) {
-            this.graphics.push({
-              ...docLine.placement,
-              row: screenRow,
-              column: 2,
-            });
-          }
-        }
-      }
+      docLines.forEach((line, index) => {
+        content.push(line.text);
+        if (line.placement) placements.push({ placement: line.placement, docRow: index });
+      });
+      this.scroll.update(content.length, bodyRows);
     } else if (this.details.parts.length === 0) {
-      body.push(`  ${COLORS.TEXT_MUTED}Wattpad no devolvió capítulos para esta historia.${COLORS.RESET}`);
+      content.push(`  ${COLORS.TEXT_MUTED}Wattpad no devolvió capítulos para esta historia.${COLORS.RESET}`);
     } else {
-      body.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Capítulos (${this.details.parts.length})${COLORS.RESET}`);
-      body.push('');
-      const listHeight = Math.max(1, bodyHeight - 2);
-      const start = Math.max(0, Math.min(this.selectedIndex - Math.floor(listHeight / 2), this.details.parts.length - listHeight));
+      content.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Capítulos (${this.details.parts.length})${COLORS.RESET}`);
+      content.push('');
+      const listRows = Math.max(1, bodyRows - 2);
+      this.lastPartListRows = listRows;
+      const win = selectionWindow(this.details.parts.length, this.selectedIndex, listRows);
       const activeStyle = selectionStyle();
-      this.details.parts.slice(start, start + listHeight).forEach((part, index) => {
-        const actualIndex = start + index;
-        const label = truncate(part.title || `Parte ${actualIndex + 1}`, Math.max(16, width - 16));
+      this.details.parts.slice(win.start, win.end).forEach((part, index) => {
+        const actualIndex = win.start + index;
+        const label = truncate(part.title || `Parte ${actualIndex + 1}`, Math.max(12, width - 16));
         if (actualIndex === this.selectedIndex) {
-          body.push(`  ${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} ${String(actualIndex + 1).padStart(2, ' ')}. ${label} ${COLORS.RESET}`);
+          content.push(`  ${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} ${String(actualIndex + 1).padStart(2, ' ')}. ${label} ${COLORS.RESET}`);
         } else {
-          body.push(`     ${COLORS.TEXT_MUTED}${String(actualIndex + 1).padStart(2, ' ')}. ${label}${COLORS.RESET}`);
+          content.push(`     ${COLORS.TEXT_MUTED}${String(actualIndex + 1).padStart(2, ' ')}. ${label}${COLORS.RESET}`);
         }
       });
     }
 
-    const paddedBody = fitLines(body, bodyHeight);
-    const hasImages = this.currentPart && this.chapterBlocks.some((b) => b.type === 'image');
-    const scrollInfo = this.currentPart && this.maxScroll > 0
-      ? `${Math.round(((this.scrollOffset + bodyHeight) / Math.max(1, this.maxScroll + bodyHeight)) * 100)}%`
-      : '';
-    const footerHints = this.currentPart
-      ? [
-        '↑↓ Desplazar',
-        '← Anterior',
-        '→ Siguiente',
-        ...(hasImages && this.onPreviewImage ? ['V Imagen'] : []),
-        ...(scrollInfo ? [`[${scrollInfo}]`] : []),
-        'R Recargar',
-        'Esc Capítulos',
-      ]
-      : ['↑↓ Elegir', 'Enter Leer', 'R Actualizar', 'Esc Volver'];
+    const body = content.slice(this.scroll.offset, this.scroll.offset + bodyRows);
 
-    const footer = FooterComponent.render(footerHints, width);
-    return fitLines([...top, ...paddedBody, ...footer], Math.max(8, safeHeight - 1));
+    for (const item of placements) {
+      const screenRow = bodyStartRow + (item.docRow - this.scroll.offset);
+      if (screenRow >= bodyStartRow && screenRow + item.placement.heightCells <= bodyStartRow + bodyRows) {
+        this.graphics.push({ ...item.placement, row: screenRow, column: 2 });
+      }
+    }
+
+    return composeViewFrame({ width, height, header: top, body, footer, fill: true });
   }
 
   public getGraphics(): ImagePlacement[] {
@@ -454,8 +448,8 @@ export class StoryReaderView implements ViewInterface {
         this.currentPart = null;
         this.currentPartIndex = -1;
         this.chapterBlocks = [];
-        this.scrollOffset = 0;
-        this.maxScroll = 0;
+        this.scroll.reset();
+        this.scroll.update(0, this.lastViewportRows);
         this.errorMessage = '';
         this.statusMessage = this.details ? `${this.details.parts.length} partes disponibles.` : '';
         ImageService.unsubscribe(this.onImageReady);
@@ -472,22 +466,10 @@ export class StoryReaderView implements ViewInterface {
     }
 
     if (this.currentPart) {
-      if (event.key === 'down') {
-        this.scrollBy(1);
-      } else if (event.key === 'up') {
-        this.scrollBy(-1);
-      } else if (event.key === 'wheel-down') {
-        this.scrollBy(3);
-      } else if (event.key === 'wheel-up') {
-        this.scrollBy(-3);
-      } else if (event.key === 'pagedown' || event.key === ' ') {
-        this.scrollBy(Math.max(3, this.lastViewportRows - 2));
-      } else if (event.key === 'pageup') {
-        this.scrollBy(-Math.max(3, this.lastViewportRows - 2));
-      } else if (event.key === 'home') {
-        this.scrollOffset = 0;
-      } else if (event.key === 'end') {
-        this.scrollOffset = this.maxScroll;
+      if (event.key === ' ' || event.key === 'space') {
+        this.scroll.handleKey('pagedown');
+      } else if (isScrollKey(event.key)) {
+        this.scroll.handleKey(event.key);
       } else if (event.key === 'right') {
         await this.nextPart();
       } else if (event.key === 'left') {
@@ -499,6 +481,7 @@ export class StoryReaderView implements ViewInterface {
             title: this.currentPart.title || this.fallbackTitle,
             subtitle: `Imagen del capítulo · ${this.details?.title || this.fallbackTitle}`,
             coverUrl: firstImage.url,
+            kind: 'chapter',
           });
         }
       }
@@ -506,10 +489,20 @@ export class StoryReaderView implements ViewInterface {
     }
 
     const parts = this.details?.parts || [];
-    if ((event.key === 'up' || event.key === 'wheel-up') && parts.length) {
-      this.selectedIndex = (this.selectedIndex - 1 + parts.length) % parts.length;
-    } else if ((event.key === 'down' || event.key === 'wheel-down') && parts.length) {
-      this.selectedIndex = (this.selectedIndex + 1) % parts.length;
+    const listPage = Math.max(1, this.lastPartListRows - 1);
+    if (parts.length && ['up', 'down', 'wheel-up', 'wheel-down'].includes(event.key)) {
+      const delta = event.key === 'up' || event.key === 'wheel-up'
+        ? (event.key === 'wheel-up' ? -3 : -1)
+        : (event.key === 'wheel-down' ? 3 : 1);
+      this.selectedIndex = (this.selectedIndex + delta + parts.length * 10) % parts.length;
+    } else if (parts.length && event.key === 'pageup') {
+      this.selectedIndex = Math.max(0, this.selectedIndex - listPage);
+    } else if (parts.length && event.key === 'pagedown') {
+      this.selectedIndex = Math.min(parts.length - 1, this.selectedIndex + listPage);
+    } else if (parts.length && event.key === 'home') {
+      this.selectedIndex = 0;
+    } else if (parts.length && event.key === 'end') {
+      this.selectedIndex = parts.length - 1;
     } else if (event.key === 'enter' && parts[this.selectedIndex]) {
       await this.loadPartByIndex(this.selectedIndex);
     }

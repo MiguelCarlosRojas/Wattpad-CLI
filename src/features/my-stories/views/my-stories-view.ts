@@ -8,7 +8,7 @@ import { COLORS, selectionStyle } from '../../../shared/constants/colors.constan
 import { formatDate, formatNumber } from '../../../shared/utils/string-utils';
 import { truncate } from '../../../shared/utils/ansi';
 import { DataState, dataStateLine } from '../../../shared/constants/data-state.constants';
-import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
+import { composeViewFrame, resolveViewport, ScrollState } from '../../../platform/terminal/layout/viewport';
 
 type StoryFilter = 'all' | 'published' | 'draft' | 'local' | 'modified';
 
@@ -23,6 +23,8 @@ export class MyStoriesView implements ViewInterface {
   private offset = 0;
   private hasMore = false;
   private fetchedAt = '';
+  private scroll = new ScrollState();
+  private lastBodyRows = 6;
 
   private onSelectStory: (story: StoryMetadata) => void;
   private onBack: () => void;
@@ -86,51 +88,66 @@ export class MyStoriesView implements ViewInterface {
   }
 
   public render(width: number, height: number): string[] {
-    const lines: string[] = [];
-    lines.push(...HeaderComponent.render({ width, connectedUser: SessionManager.getUsername() }));
-    lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Mis historias${COLORS.RESET}`);
-    lines.push('');
-    if (this.loading) lines.push(`  ${COLORS.ORANGE}Consultando Wattpad...${COLORS.RESET}`);
-    else lines.push(dataStateLine(this.state, this.message));
-    lines.push('');
+    const viewport = resolveViewport(width, height);
+    const { compact } = viewport;
+    const top: string[] = [
+      ...HeaderComponent.render({ width, connectedUser: SessionManager.getUsername(), height }),
+      `  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Mis historias${COLORS.RESET}`,
+    ];
+    if (this.loading) top.push(`  ${COLORS.ORANGE}Consultando Wattpad...${COLORS.RESET}`);
+    else top.push(dataStateLine(this.state, this.message));
+    if (!compact) top.push('');
 
     const filterLabel = {
       all: 'Todas', published: 'Publicadas', draft: 'Borradores', local: 'Locales', modified: 'Modificadas',
     }[this.filterStatus];
-    lines.push(`  ${COLORS.TEXT_MUTED}Filtro:${COLORS.RESET} ${COLORS.ORANGE}${filterLabel}${COLORS.RESET}  ${COLORS.TEXT_DIM}(Tab alterna)${COLORS.RESET}  ${COLORS.TEXT_DIM}${this.offset + 1}-${this.stories.length} de ${this.hasMore ? 'más' : 'todo'}${COLORS.RESET}`);
-    lines.push('');
+    top.push(`  ${COLORS.TEXT_MUTED}Filtro:${COLORS.RESET} ${COLORS.ORANGE}${filterLabel}${COLORS.RESET}  ${COLORS.TEXT_DIM}(Tab alterna)${COLORS.RESET}  ${COLORS.TEXT_DIM}${this.offset + 1}-${this.stories.length} de ${this.hasMore ? 'más' : 'todo'}${COLORS.RESET}`);
+    if (!compact) top.push('');
 
+    const content: string[] = [];
+    const cardStarts: number[] = [];
+    const cardEnds: number[] = [];
     const filtered = this.getFilteredStories();
+    this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, filtered.length - 1));
     if (filtered.length === 0) {
       if (this.state === 'unavailable') {
-        lines.push(`  ${COLORS.WARNING}La consulta remota falló; no se puede confirmar si no hay historias.${COLORS.RESET}`);
+        content.push(`  ${COLORS.WARNING}La consulta remota falló; no se puede confirmar si no hay historias.${COLORS.RESET}`);
       } else {
-        lines.push(`  ${COLORS.TEXT_MUTED}No hay historias en esta categoría.${COLORS.RESET}`);
-        lines.push(`  ${COLORS.TEXT_DIM}Usa "Crear historia" para iniciar un manuscrito local.${COLORS.RESET}`);
+        content.push(`  ${COLORS.TEXT_MUTED}No hay historias en esta categoría.${COLORS.RESET}`);
+        content.push(`  ${COLORS.TEXT_DIM}Usa "Crear historia" para iniciar un manuscrito local.${COLORS.RESET}`);
       }
-      lines.push('');
+      content.push('');
     } else {
-      const pageSize = Math.max(1, Math.min(4, Math.floor(Math.max(6, height - 16) / 6)));
-      const start = Math.max(0, Math.min(this.selectedIndex - Math.floor(pageSize / 2), filtered.length - pageSize));
       const activeStyle = selectionStyle();
-      filtered.slice(start, start + pageSize).forEach((story, index) => {
-        const actualIndex = start + index;
+      filtered.forEach((story, actualIndex) => {
+        cardStarts[actualIndex] = content.length;
         const isSelected = actualIndex === this.selectedIndex;
         if (isSelected) {
-          lines.push(`  ${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} ${truncate(story.title, Math.max(16, width - 30))} ${COLORS.RESET}  ${this.sourceBadge(story)}`);
+          content.push(`  ${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} ${truncate(story.title, Math.max(16, width - 30))} ${COLORS.RESET}  ${this.sourceBadge(story)}`);
         } else {
-          lines.push(`     ${COLORS.TEXT_MAIN}${truncate(story.title, Math.max(16, width - 30))}${COLORS.RESET}  ${this.sourceBadge(story)}`);
+          content.push(`     ${COLORS.TEXT_MAIN}${truncate(story.title, Math.max(16, width - 30))}${COLORS.RESET}  ${this.sourceBadge(story)}`);
         }
-        lines.push(`      ${COLORS.TEXT_MUTED}Autor:${COLORS.RESET} ${story.authorDisplayName || story.authorUsername || 'sin dato'} (@${story.authorUsername || 'sin dato'}) · ${COLORS.TEXT_MUTED}Género:${COLORS.RESET} ${story.genre || 'sin dato'}`);
-        lines.push(`      ${COLORS.TEXT_MUTED}Capítulos:${COLORS.RESET} ${story.totalChapters} · ${COLORS.TEXT_MUTED}Lecturas:${COLORS.RESET} ${formatNumber(story.reads)} · ${COLORS.TEXT_MUTED}Votos:${COLORS.RESET} ${formatNumber(story.votes)} · ${COLORS.TEXT_MUTED}Comentarios:${COLORS.RESET} ${formatNumber(story.comments)}`);
-        lines.push(`      ${COLORS.TEXT_DIM}ID: ${story.wattpadId || story.id} · Creada: ${story.createdAt ? formatDate(story.createdAt) : 'sin fecha'} · Actualizada: ${story.updatedAt ? formatDate(story.updatedAt) : 'sin fecha'}${COLORS.RESET}`);
-        if (story.description) lines.push(`      ${COLORS.TEXT_DIM}${truncate(story.description.replace(/\s+/g, ' '), Math.max(16, width - 10))}${COLORS.RESET}`);
-        lines.push('');
+        content.push(`      ${COLORS.TEXT_MUTED}Autor:${COLORS.RESET} ${story.authorDisplayName || story.authorUsername || 'sin dato'} (@${story.authorUsername || 'sin dato'}) · ${COLORS.TEXT_MUTED}Género:${COLORS.RESET} ${story.genre || 'sin dato'}`);
+        content.push(`      ${COLORS.TEXT_MUTED}Capítulos:${COLORS.RESET} ${story.totalChapters} · ${COLORS.TEXT_MUTED}Lecturas:${COLORS.RESET} ${formatNumber(story.reads)} · ${COLORS.TEXT_MUTED}Votos:${COLORS.RESET} ${formatNumber(story.votes)} · ${COLORS.TEXT_MUTED}Comentarios:${COLORS.RESET} ${formatNumber(story.comments)}`);
+        content.push(`      ${COLORS.TEXT_DIM}ID: ${story.wattpadId || story.id} · Creada: ${story.createdAt ? formatDate(story.createdAt) : 'sin fecha'} · Actualizada: ${story.updatedAt ? formatDate(story.updatedAt) : 'sin fecha'}${COLORS.RESET}`);
+        if (story.description) content.push(`      ${COLORS.TEXT_DIM}${truncate(story.description.replace(/\s+/g, ' '), Math.max(16, width - 10))}${COLORS.RESET}`);
+        content.push('');
+        cardEnds[actualIndex] = content.length;
       });
     }
 
-    const footer = FooterComponent.render(['↑↓ Navegar', 'Enter Administrar', 'R Actualizar', 'M Cargar más', 'Tab Filtro', 'Esc Volver'], width);
-    return fitLines([...fitLines(lines, Math.max(5, height - 1 - footer.length)), ...footer], Math.max(8, height - 1));
+    const footer = FooterComponent.render(['↑↓ Navegar', 'Enter Administrar', 'R Actualizar', 'M Más', 'Tab Filtro', 'Esc Volver'], width, height);
+    const bodyRows = Math.max(1, viewport.frameRows - top.length - footer.length);
+    this.lastBodyRows = bodyRows;
+    this.scroll.update(content.length, bodyRows);
+    if (filtered.length > 0 && cardStarts[this.selectedIndex] !== undefined) {
+      const start = cardStarts[this.selectedIndex]!;
+      const end = cardEnds[this.selectedIndex]!;
+      if (start < this.scroll.offset) this.scroll.scrollTo(start);
+      else if (end > this.scroll.offset + bodyRows) this.scroll.scrollTo(end - bodyRows);
+    }
+    const body = content.slice(this.scroll.offset, this.scroll.offset + bodyRows);
+    return composeViewFrame({ width, height, header: top, body, footer, fill: true });
   }
 
   public async handleKey(event: KeyPressEvent): Promise<void> {
@@ -161,11 +178,23 @@ export class MyStoriesView implements ViewInterface {
     }
 
     const filtered = this.getFilteredStories();
+    const pageSize = Math.max(1, Math.floor(this.lastBodyRows / 6));
+    const move = (delta: number): void => {
+      if (filtered.length > 0) this.selectedIndex = Math.max(0, Math.min(filtered.length - 1, this.selectedIndex + delta));
+    };
 
     if (event.key === 'up' || event.key === 'wheel-up') {
-      if (filtered.length > 0) this.selectedIndex = (this.selectedIndex - 1 + filtered.length) % filtered.length;
+      move(event.key === 'wheel-up' ? -3 : -1);
     } else if (event.key === 'down' || event.key === 'wheel-down') {
-      if (filtered.length > 0) this.selectedIndex = (this.selectedIndex + 1) % filtered.length;
+      move(event.key === 'wheel-down' ? 3 : 1);
+    } else if (event.key === 'pageup') {
+      move(-pageSize);
+    } else if (event.key === 'pagedown') {
+      move(pageSize);
+    } else if (event.key === 'home') {
+      this.selectedIndex = 0;
+    } else if (event.key === 'end') {
+      this.selectedIndex = Math.max(0, filtered.length - 1);
     } else if (event.key === 'enter') {
       const selected = filtered[this.selectedIndex];
       if (selected) this.onSelectStory(selected);

@@ -20,9 +20,11 @@ SHA256SUMS.txt
 .env
 .env.*
 !.env.example
+!.env.production.example
 **/.env
 **/.env.*
 !**/.env.example
+!**/.env.production.example
 *.pem
 *.key
 *.p12

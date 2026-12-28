@@ -13,15 +13,18 @@ import { ImagePlacement } from '../../../shared/types/image.types';
 import { presentImage } from '../../images/image-presenter';
 import { ImageService } from '../../../infrastructure/images/image-service';
 import { composeSideBySide } from '../../../shared/utils/layout';
-import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
+import { isScrollKey } from '../../../platform/terminal/layout/viewport';
+import { composeViewFrame, resolveViewport, ScrollState } from '../../../platform/terminal/layout/viewport';
 import { truncate, wrapText } from '../../../shared/utils/ansi';
 
+import type { ImageKind } from '../../../infrastructure/images/image-service';
 export interface ProfileImagePreviewPayload {
   title: string;
   subtitle?: string;
   coverUrl?: string;
   avatarUrl?: string;
   storyUrl?: string;
+  kind?: ImageKind;
 }
 
 export class ProfileView implements ViewInterface {
@@ -30,8 +33,7 @@ export class ProfileView implements ViewInterface {
   private state: DataState = 'fresh';
   private loading = false;
   private message = '';
-  private scrollOffset = 0;
-  private maxScroll = 0;
+  private scroll = new ScrollState();
   private active = true;
   private loadSeq = 0;
   private graphics: ImagePlacement[] = [];
@@ -93,18 +95,17 @@ export class ProfileView implements ViewInterface {
 
   public render(width: number, height: number): string[] {
     this.graphics = [];
-    const safeHeight = Math.max(12, height);
-    const footerHeight = 3;
+    const viewport = resolveViewport(width, height);
+    const { compact } = viewport;
 
     const top = [
-      ...HeaderComponent.render({ width, connectedUser: SessionManager.getUsername() }),
+      ...HeaderComponent.render({ width, connectedUser: SessionManager.getUsername(), height }),
       `  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Mi perfil${COLORS.RESET}`,
       dataStateLine(this.state, truncate(this.message, Math.max(16, width - 16))),
-      '',
+      ...(!compact ? [''] : []),
     ];
 
     const bodyStartRow = top.length;
-    const bodyHeight = Math.max(3, safeHeight - 1 - bodyStartRow - footerHeight);
     const contentLines: string[] = [];
     let pendingAvatarPlacement: { placement: Omit<ImagePlacement, 'row' | 'column'>; contentRow: number } | null = null;
 
@@ -122,7 +123,7 @@ export class ProfileView implements ViewInterface {
 
       if (width >= 68 && p.avatarUrl) {
         const box = { columns: 14, rows: 6 };
-        const avatar = presentImage(p.avatarUrl, box, { onReady: this.onImageReady });
+        const avatar = presentImage(p.avatarUrl, box, { onReady: this.onImageReady, kind: 'avatar' });
         const startContentRow = contentLines.length;
         const left = avatar.lines.map((line) => `  ${line}`);
         contentLines.push(...composeSideBySide(left, box.columns + 2, infoLines, 2));
@@ -155,15 +156,23 @@ export class ProfileView implements ViewInterface {
       contentLines.push(`  ${COLORS.TEXT_MUTED}No hay datos de perfil que mostrar.${COLORS.RESET}`);
     }
 
-    this.maxScroll = Math.max(0, contentLines.length - bodyHeight);
-    if (this.scrollOffset > this.maxScroll) this.scrollOffset = this.maxScroll;
-    const body = fitLines(contentLines.slice(this.scrollOffset, this.scrollOffset + bodyHeight), bodyHeight);
+    const hints = [
+      ...(this.profile?.avatarUrl && this.onPreviewImage ? ['V Ver imagen'] : []),
+      '↑↓ Scroll',
+      'R Actualizar',
+      'O Abrir perfil',
+      'Esc Volver',
+    ];
+    const footer = FooterComponent.render(hints, width, height);
+    const bodyRows = Math.max(1, viewport.frameRows - top.length - footer.length);
+    this.scroll.update(contentLines.length, bodyRows);
+    const body = contentLines.slice(this.scroll.offset, this.scroll.offset + bodyRows);
 
     if (pendingAvatarPlacement) {
-      const screenRow = bodyStartRow + (pendingAvatarPlacement.contentRow - this.scrollOffset);
+      const screenRow = bodyStartRow + (pendingAvatarPlacement.contentRow - this.scroll.offset);
       if (
         screenRow >= bodyStartRow &&
-        screenRow + pendingAvatarPlacement.placement.heightCells <= bodyStartRow + bodyHeight
+        screenRow + pendingAvatarPlacement.placement.heightCells <= bodyStartRow + bodyRows
       ) {
         this.graphics.push({
           ...pendingAvatarPlacement.placement,
@@ -173,15 +182,7 @@ export class ProfileView implements ViewInterface {
       }
     }
 
-    const hints = [
-      ...(this.profile?.avatarUrl && this.onPreviewImage ? ['V Ver imagen'] : []),
-      ...(this.maxScroll > 0 ? ['↑↓ Desplazar'] : []),
-      'R Actualizar',
-      'O Abrir perfil',
-      'Esc Volver',
-    ];
-    const footer = FooterComponent.render(hints, width);
-    return fitLines([...top, ...body, ...footer], Math.max(8, safeHeight - 1));
+    return composeViewFrame({ width, height, header: top, body, footer, fill: true });
   }
 
   public getGraphics(): ImagePlacement[] {
@@ -193,20 +194,8 @@ export class ProfileView implements ViewInterface {
       this.onBack();
       return;
     }
-    if (event.key === 'down') {
-      this.scrollOffset = Math.min(this.maxScroll, this.scrollOffset + 1);
-      return;
-    }
-    if (event.key === 'up') {
-      this.scrollOffset = Math.max(0, this.scrollOffset - 1);
-      return;
-    }
-    if (event.key === 'wheel-down') {
-      this.scrollOffset = Math.min(this.maxScroll, this.scrollOffset + 3);
-      return;
-    }
-    if (event.key === 'wheel-up') {
-      this.scrollOffset = Math.max(0, this.scrollOffset - 3);
+    if (isScrollKey(event.key)) {
+      this.scroll.handleKey(event.key);
       return;
     }
     if (event.key.toLowerCase() === 'r' && !event.ctrl) {
@@ -220,6 +209,7 @@ export class ProfileView implements ViewInterface {
           subtitle: this.profile.backgroundUrl ? 'Foto de perfil y fondo oficial de Wattpad' : 'Foto de perfil oficial de Wattpad',
           coverUrl: this.profile.backgroundUrl,
           avatarUrl: this.profile.avatarUrl,
+          kind: 'background',
           storyUrl: this.profile.profileUrl,
         });
       }

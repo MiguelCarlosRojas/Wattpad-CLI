@@ -1,4 +1,4 @@
-# Wattpad CLI v__VERSION__ — Windows installer
+﻿# Wattpad CLI v__VERSION__ — Windows installer
 # Usage: irm __RENDER_BASE_URL__/cli/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Este instalador requiere Windows 10 u 11.' }
@@ -75,7 +75,7 @@ try {
   if (Test-Path -LiteralPath $App) { Move-Item -LiteralPath $App -Destination $Backup }
   Move-Item -LiteralPath $Stage -Destination $App
   $Launcher = Join-Path $Bin 'wattpad.cmd'
-  $LauncherContent = "@echo off`r`nbun --no-env-file run `"%USERPROFILE%\.wattpad\app\src\index.ts`" %*`r`n"
+  $LauncherContent = "@echo off`r`nsetlocal`r`nset `"BUILD_FLAVOR=release`"`r`nbun --no-env-file run `"%USERPROFILE%\.wattpad\app\src\index.ts`" %*`r`n"
   [IO.File]::WriteAllText($Launcher, $LauncherContent, [Text.Encoding]::ASCII)
 
   $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')

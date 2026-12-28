@@ -27,11 +27,13 @@ export interface EnvConfig {
   UPDATE_CHECK_INTERVAL_HOURS: number;
 }
 
+const BLOCKED_ENV_FILE_KEYS = new Set(['BUILD_FLAVOR', '__WATTPAD_BUILD_FLAVOR__']);
+
 function parseEnvFile(filePath: string, protectedNames: Set<string>, loadedNames: Set<string>, allowOverride: boolean): void {
   if (!fs.existsSync(filePath)) return;
   for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
     const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
-    if (!match || protectedNames.has(match[1]) || (loadedNames.has(match[1]) && !allowOverride)) continue;
+    if (!match || BLOCKED_ENV_FILE_KEYS.has(match[1]) || protectedNames.has(match[1]) || (loadedNames.has(match[1]) && !allowOverride)) continue;
     let value = match[2];
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1);

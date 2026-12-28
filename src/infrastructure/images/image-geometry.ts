@@ -9,6 +9,55 @@ export interface PixelSize {
   height: number;
 }
 
+export interface CellGeometry {
+  width: number;
+  height: number;
+  source: 'override' | 'default';
+}
+
+function envPositiveInt(value: string | undefined, fallback: number): number | null {
+  if (!value) return null;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 2 || parsed > 64) return null;
+  return Math.round(parsed);
+}
+
+/**
+ * Geometría real de celda cuando el entorno la declara (por ejemplo una
+ * terminal con píxeles por celda conocidos mediante WATTPAD_CELL_WIDTH_PX y
+ * WATTPAD_CELL_HEIGHT_PX). Si no hay dato fiable, se usan 8×16 y se informa
+ * explícitamente que es el valor por defecto.
+ */
+export function resolveCellGeometry(environment: NodeJS.ProcessEnv = process.env): CellGeometry {
+  const width = envPositiveInt(environment.WATTPAD_CELL_WIDTH_PX, CELL_WIDTH_PX);
+  const height = envPositiveInt(environment.WATTPAD_CELL_HEIGHT_PX, CELL_HEIGHT_PX);
+  if (width && height) return { width, height, source: 'override' };
+  return { width: CELL_WIDTH_PX, height: CELL_HEIGHT_PX, source: 'default' };
+}
+
+/**
+ * Clave de caché de una representación renderizada. Incluye protocolo, caja
+ * en celdas, geometría real de celda y calidad para no reutilizar una imagen
+ * preparada con otra geometría o calidad.
+ */
+export function renderCacheKey(input: {
+  url: string;
+  protocol: string;
+  columns: number;
+  rows: number;
+  cellWidthPx: number;
+  cellHeightPx: number;
+  quality: string;
+}): string {
+  return [
+    input.protocol,
+    `${input.columns}x${input.rows}`,
+    `${input.cellWidthPx}x${input.cellHeightPx}`,
+    input.quality,
+    input.url,
+  ].join('|');
+}
+
 /**
  * Calcula el tamaño que cabe dentro de una caja conservando la proporción.
  * Por defecto no amplía imágenes para no inventar detalle.
@@ -31,6 +80,7 @@ export function fitInside(
 /**
  * Reduce una imagen RGBA promediando cada región de origen. El promedio
  * pondera por alfa para evitar halos oscuros en imágenes con transparencia.
+ * Se usa solo como respaldo cuando Bun.Image no está disponible.
  */
 export function downsampleRgba(source: RgbaImage, targetWidth: number, targetHeight: number): RgbaImage {
   const width = Math.max(1, targetWidth);

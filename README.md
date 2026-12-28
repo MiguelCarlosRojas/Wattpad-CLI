@@ -44,15 +44,15 @@ The header always shows the logo, version, signed-in user, connection state and 
 
 ## What each section does
 
-- **Buscar novelas** uses Wattpad's JSON search response with pagination, story details and chapter reading.
+- **Buscar novelas** uses Wattpad's JSON search response with pagination, story details and chapter reading. The filter panel distinguishes server-side filters (numeric language ID and mature flag) from local filters applied to the current page (genre, completion status, sort order, tags, minimum reads/votes/chapters and update date), and cancels obsolete requests when starting a new search.
 - **Actividad pública** (dentro del detalle de una historia) shows real public comment counts for published stories and chapters, plus chapter dates and the official chapter link. Comment text is read on Wattpad; the CLI does not download or imitate private messages and has no private inbox section.
 - **Notificaciones** is a browser handoff to `https://www.wattpad.com/notifications`. There is no authorized, verified notification reader in the CLI, so no 404 is shown as an empty list.
 - **Biblioteca** reads the username-keyed Wattpad library route. An empty response is reported as an empty library only after a successful JSON response; a failed request is reported as unavailable and the local cache is not substituted.
 - **Mis historias** combines `/users/{username}/stories` with local manuscripts, shows real identifiers, dates, chapters and counters, paginates remote publications, and distinguishes published works from local manuscripts.
 - **Crear historia** creates a local manuscript. The editor supports autosave, chapter editing, TXT/Markdown/DOCX import, Markdown export, full local backups and previous chapter versions.
 - **Mi perfil** displays only fields returned by Wattpad or already validated in the session.
-- **Configuración** stores local preferences such as the autosave interval and default language.
-- **Actualizaciones** checks GitHub Releases and points to `wattpad /update` for the verified SHA-256 installation flow.
+- **Configuración** organizes local preferences by category (General, Terminal, Imágenes, Actualizaciones y Datos), including autosave, default language, image protocol/quality/cache TTL and automatic update checks.
+- **Actualizaciones** displays the installed version, latest stable GitHub Release, up-to-date or available state, real release notes and recent check history, and supports verified SHA-256 installation with backup and rollback via `wattpad /update` or directly from the view.
 
 ## Covers and images
 
@@ -61,7 +61,7 @@ Search results, story details, the enlarged preview and the optional author avat
 - Downloads happen in the background: navigation keys keep working while a cover loads. The image slot keeps its size, so the layout does not jump.
 - Covers and avatars upgrade to the highest real variant available on Wattpad's CDN (e.g., covers `512×800`, avatars `512×512`/`256×256`), and inline chapter images served via `img.wattpad.com/{sha1}/{hex}` are downloaded in their original resolution (up to 1920×1920+), capped at 10 MB and 12 seconds per request.
 - Inside the chapter reader, `↑`/`↓`/`PageUp`/`PageDown`/`Home`/`End` and the mouse wheel (SGR Mouse Mode) scroll the chapter text and inline images smoothly, while `←`/`→` switch cleanly between real story parts by ID. Set `WATTPAD_MOUSE=0` to disable mouse tracking.
-- Downloaded files are cached under `%USERPROFILE%\.wattpad\cache\images\` on Windows (`~/.wattpad/cache/images/` elsewhere), keyed by URL hash, and reused for 14 days and when the network fails.
+- Downloaded files are cached under `%USERPROFILE%\.wattpad\cache\images\` on Windows (`~/.wattpad/cache/images/` elsewhere), keyed by URL hash, and reused for 14 days and when the network fails. Images are processed without artificial upscaling using `Bun.Image` (`lanczos3` when available) and cached per protocol, cell geometry and quality setting.
 - The terminal protocol is detected automatically from real signals: Kitty, iTerm2/WezTerm, SIXEL (xterm, foot, mlterm and Windows Terminal 1.22+) and a Unicode half-block fallback with true color.
 - On Windows Terminal, `wattpad terminal doctor` reads the installed AppX version and sends DA1/XTSMGRAPHICS/Kitty probes to the emulator. If DA1 reports SIXEL (parameter 4) or XTSMGRAPHICS succeeds, SIXEL is enabled; if the terminal denies or stays silent, support is not assumed and Unicode is used.
 - When no inline protocol is confirmed, the Unicode fallback is used. Press `O` in the preview to open the downloaded file with the system image viewer.
@@ -121,9 +121,12 @@ Unsupported checks do not call retired routes and do not fabricate empty results
 bun install --frozen-lockfile
 bun x tsc --noEmit
 bun test
+bun run build:release
 bun run src/index.ts --version
 bun run src/index.ts doctor
 ```
+
+Internal maintainer workflows and build-flavor details are documented in `DEVELOPMENT.md`.
 
 The application uses Bun's runtime APIs and has one production dependency, `playwright-core`, for optional browser-based sign-in. The distribution server on Render serves the installers and release metadata only; application data and Wattpad requests remain on the user's computer.
 
@@ -131,4 +134,4 @@ The application uses Bun's runtime APIs and has one production dependency, `play
 
 The installed app checks GitHub Releases for stable updates at startup without blocking navigation. `/update` (or `wattpad /update`) displays the release notes and asks before installation; `wattpad /update --check` checks without installing. Updates verify `SHA256SUMS.txt` and replace only the app directory.
 
-Production configuration is loaded from `%USERPROFILE%\.wattpad\config\.env.production` on Windows (or `~/.wattpad/config/.env.production` on Unix-like systems). The package does not include the development `.env.production`. Application version is fixed by the installed package and cannot be overridden through environment variables.
+Production configuration is loaded from `%USERPROFILE%\.wattpad\config\.env.production` on Windows (or `~/.wattpad/config/.env.production` on Unix-like systems). Use `.env.production.example` as the sanitized template. The package does not include the local `.env.production`. Application version is fixed by the installed package and cannot be overridden through environment variables.

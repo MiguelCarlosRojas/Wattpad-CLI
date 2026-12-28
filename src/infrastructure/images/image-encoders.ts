@@ -31,20 +31,30 @@ const PALETTE: PaletteColor[] = (() => {
   return colors;
 })();
 
-function quantize(r: number, g: number, b: number): number {
-  const ri = Math.round(r / 51);
-  const gi = Math.round(g / 51);
-  const bi = Math.round(b / 51);
+export interface SixelOptions {
+  /** Difuminado Floyd–Steinberg para mejorar degradados en la paleta fija. */
+  dither?: boolean;
+  quality?: 'high' | 'balanced' | 'fast';
+}
+
+function quantizeIndex(r: number, g: number, b: number): { index: number; color: PaletteColor } {
+  const ri = Math.max(0, Math.min(5, Math.round(r / 51)));
+  const gi = Math.max(0, Math.min(5, Math.round(g / 51)));
+  const bi = Math.max(0, Math.min(5, Math.round(b / 51)));
   const cubeIndex = ri * 36 + gi * 6 + bi;
   const cube = PALETTE[cubeIndex]!;
   const cubeDistance = (r - cube.r) ** 2 + (g - cube.g) ** 2 + (b - cube.b) ** 2;
 
-  const grayLevel = Math.round(((0.299 * r + 0.587 * g + 0.114 * b) / 255) * (GRAY_LEVELS - 1));
+  const grayLevel = Math.max(0, Math.min(GRAY_LEVELS - 1, Math.round(((0.299 * r + 0.587 * g + 0.114 * b) / 255) * (GRAY_LEVELS - 1))));
   const grayIndex = 216 + grayLevel;
   const gray = PALETTE[grayIndex]!;
   const grayDistance = (r - gray.r) ** 2 + (g - gray.g) ** 2 + (b - gray.b) ** 2;
 
-  return grayDistance < cubeDistance ? grayIndex : cubeIndex;
+  return grayDistance < cubeDistance ? { index: grayIndex, color: gray } : { index: cubeIndex, color: cube };
+}
+
+function quantize(r: number, g: number, b: number): number {
+  return quantizeIndex(r, g, b).index;
 }
 
 function sixelRun(value: number, count: number): string {
@@ -54,19 +64,62 @@ function sixelRun(value: number, count: number): string {
 }
 
 /** Codifica RGBA como un flujo SIXEL autocontenido (DCS ... ST). */
-export function encodeSixel(image: RgbaImage): string {
+export function encodeSixel(image: RgbaImage, options: SixelOptions = {}): string {
   const width = image.width;
   const height = image.height;
   if (width < 1 || height < 1) return '';
 
   const indexes = new Uint8Array(width * height);
   const used = new Set<number>();
-  for (let i = 0; i < width * height; i++) {
-    const p = i * 4;
-    const alpha = image.data[p + 3]!;
-    const index = alpha < 128 ? 255 : quantize(image.data[p]!, image.data[p + 1]!, image.data[p + 2]!);
-    indexes[i] = index;
-    if (index !== 255) used.add(index);
+  const useDither = options.dither === true && options.quality !== 'fast';
+
+  if (!useDither) {
+    for (let i = 0; i < width * height; i++) {
+      const p = i * 4;
+      const alpha = image.data[p + 3]!;
+      const index = alpha < 128 ? 255 : quantize(image.data[p]!, image.data[p + 1]!, image.data[p + 2]!);
+      indexes[i] = index;
+      if (index !== 255) used.add(index);
+    }
+  } else {
+    // Error diffusion Floyd–Steinberg sobre la paleta fija 6×6×6 + grises.
+    const errors = new Float32Array((width + 2) * 3);
+    const nextErrors = new Float32Array((width + 2) * 3);
+    for (let y = 0; y < height; y++) {
+      nextErrors.fill(0);
+      const reverse = y % 2 === 1;
+      for (let step = 0; step < width; step++) {
+        const x = reverse ? width - 1 - step : step;
+        const p = (y * width + x) * 4;
+        if (image.data[p + 3]! < 128) {
+          indexes[y * width + x] = 255;
+          continue;
+        }
+        const e = (x + 1) * 3;
+        const r = Math.max(0, Math.min(255, image.data[p]! + errors[e]!));
+        const g = Math.max(0, Math.min(255, image.data[p + 1]! + errors[e + 1]!));
+        const b = Math.max(0, Math.min(255, image.data[p + 2]! + errors[e + 2]!));
+        const nearest = quantizeIndex(r, g, b);
+        indexes[y * width + x] = nearest.index;
+        used.add(nearest.index);
+        const er = r - nearest.color.r;
+        const eg = g - nearest.color.g;
+        const eb = b - nearest.color.b;
+        const forward = reverse ? -1 : 1;
+        const addTo = (buffer: Float32Array, px: number, factor: number): void => {
+          if (px < 0 || px >= width) return;
+          const off = (px + 1) * 3;
+          buffer[off] = buffer[off]! + er * factor;
+          buffer[off + 1] = buffer[off + 1]! + eg * factor;
+          buffer[off + 2] = buffer[off + 2]! + eb * factor;
+        };
+        addTo(errors, x + forward, 7 / 16);
+        addTo(nextErrors, x - forward, 3 / 16);
+        addTo(nextErrors, x, 5 / 16);
+        addTo(nextErrors, x + forward, 1 / 16);
+      }
+      errors.set(nextErrors);
+    }
   }
   if (used.size === 0) return '';
 
@@ -135,10 +188,11 @@ export function encodeKitty(png: Uint8Array, columns: number, rows: number): str
 }
 
 /** Codifica un PNG como imagen inline de iTerm2 (también usado por WezTerm). */
-export function encodeIterm2(png: Uint8Array, columns: number, rows: number): string {
+export function encodeIterm2(png: Uint8Array, columns: number, rows: number, options: { preserveAspectRatio?: boolean } = {}): string {
   const base64 = Buffer.from(png).toString('base64');
   const name = Buffer.from('portada.png', 'utf8').toString('base64');
-  return `\x1b]1337;File=name=${name};size=${png.length};width=${columns};height=${rows};preserveAspectRatio=0;inline=1:${base64}\x07`;
+  const preserve = options.preserveAspectRatio === false ? 0 : 1;
+  return `\x1b]1337;File=name=${name};size=${png.length};width=${columns};height=${rows};preserveAspectRatio=${preserve};inline=1:${base64}\x07`;
 }
 
 const TRANSPARENT = -1;

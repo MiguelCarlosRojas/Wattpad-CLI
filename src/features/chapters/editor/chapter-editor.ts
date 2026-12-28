@@ -6,7 +6,8 @@ import { FooterComponent } from '../../../platform/terminal/components/footer';
 import { SessionManager } from '../../../auth/session/session-manager';
 import { COLORS } from '../../../shared/constants/colors.constants';
 import { countWords } from '../../../shared/utils/string-utils';
-import { divider } from '../../../shared/utils/ansi';
+import { truncate } from '../../../shared/utils/ansi';
+import { composeViewFrame, isScrollKey, resolveViewport, ScrollState } from '../../../platform/terminal/layout/viewport';
 import { LocalStore } from '../../../infrastructure/persistence/local-store';
 
 export class ChapterEditor implements ViewInterface {
@@ -17,6 +18,8 @@ export class ChapterEditor implements ViewInterface {
   private cursorRow = 0;
   private cursorCol = 0;
   private isPreview = false;
+  private previewScroll = new ScrollState();
+  private lastBodyRows = 8;
   private isSaved = true;
   private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private autoSaveSeconds: number;
@@ -65,35 +68,45 @@ export class ChapterEditor implements ViewInterface {
   }
 
   public render(width: number, height: number): string[] {
-    const screenLines: string[] = [];
+    const viewport = resolveViewport(width, height);
+    const { compact } = viewport;
     const user = SessionManager.getUsername();
-
-    screenLines.push(...HeaderComponent.render({ width, connectedUser: user }));
 
     const fullContent = this.lines.join('\n');
     const words = countWords(fullContent);
     const chars = fullContent.length;
     const saveStatus = this.isSaved ? `${COLORS.SUCCESS}● Guardado${COLORS.RESET}` : `${COLORS.WARNING}○ Sin guardar${COLORS.RESET}`;
 
-    screenLines.push(
-      `  ${COLORS.BOLD}${COLORS.ORANGE}Editor de Capítulos${COLORS.RESET} · ${COLORS.TEXT_MAIN}${this.storyTitle}${COLORS.RESET} / ${COLORS.BOLD}${this.chapter.title}${COLORS.RESET}`
+    const top: string[] = [
+      ...HeaderComponent.render({ width, connectedUser: user, height }),
+      `  ${COLORS.BOLD}${COLORS.ORANGE}Editor de Capítulos${COLORS.RESET} · ${COLORS.TEXT_MAIN}${truncate(this.storyTitle, Math.max(10, Math.floor(width / 3)))}${COLORS.RESET} / ${COLORS.BOLD}${truncate(this.chapter.title, Math.max(10, Math.floor(width / 3)))}${COLORS.RESET}`,
+      `  ${COLORS.TEXT_MUTED}Palabras:${COLORS.RESET} ${words} · ${COLORS.TEXT_MUTED}Caracteres:${COLORS.RESET} ${chars} · ${saveStatus}${compact ? '' : ` · ${COLORS.TEXT_DIM}Autoguardado: ${this.autoSaveSeconds}s${COLORS.RESET}`}`,
+    ];
+    if (!compact) top.push('');
+    const footer = FooterComponent.render(
+      ['↑↓←→ Mover cursor', 'PgUp/PgDn', 'Ctrl+S Guardar', 'Ctrl+P Previsualizar', 'Esc Guardar y Salir'],
+      width,
+      height,
     );
-    screenLines.push(
-      `  ${COLORS.TEXT_MUTED}Palabras:${COLORS.RESET} ${words}  ·  ${COLORS.TEXT_MUTED}Caracteres:${COLORS.RESET} ${chars}  ·  ${saveStatus}  ·  ${COLORS.TEXT_DIM}Autoguardado: ${this.autoSaveSeconds}s${COLORS.RESET}`
-    );
-    screenLines.push('');
-    screenLines.push(divider(width));
+    const bodyRows = Math.max(1, viewport.frameRows - top.length - footer.length);
+    this.lastBodyRows = bodyRows;
+    const body: string[] = [];
 
     if (this.isPreview) {
-      screenLines.push(`  ${COLORS.BOLD}${COLORS.INFO}[ Vista Previa del Capítulo ]${COLORS.RESET}`);
-      screenLines.push('');
-      this.lines.forEach((l) => {
-        screenLines.push(`    ${COLORS.TEXT_MAIN}${l}${COLORS.RESET}`);
-      });
+      body.push(`  ${COLORS.BOLD}${COLORS.INFO}[ Vista Previa del Capítulo ]${COLORS.RESET}`);
+      body.push('');
+      const previewLines = this.lines.map((l) => `    ${COLORS.TEXT_MAIN}${l}${COLORS.RESET}`);
+      this.previewScroll.update(previewLines.length + 2, bodyRows);
+      body.length = 0;
+      const content = [`  ${COLORS.BOLD}${COLORS.INFO}[ Vista Previa del Capítulo ]${COLORS.RESET}`, '', ...previewLines];
+      body.push(...content.slice(this.previewScroll.offset, this.previewScroll.offset + bodyRows));
     } else {
-      // Área de edición
-      const editorHeight = Math.max(8, height - 14);
-      const startRow = Math.max(0, this.cursorRow - Math.floor(editorHeight / 2));
+      // Área de edición: el cursor siempre permanece visible dentro del cuerpo.
+      const editorHeight = Math.max(1, bodyRows);
+      const startRow = Math.max(0, Math.min(
+        this.cursorRow - Math.floor(editorHeight / 2),
+        Math.max(0, this.lines.length - editorHeight),
+      ));
       const endRow = Math.min(this.lines.length, startRow + editorHeight);
 
       for (let r = startRow; r < endRow; r++) {
@@ -103,31 +116,17 @@ export class ChapterEditor implements ViewInterface {
         const linePrefix = isCurrentLine ? `${COLORS.ORANGE}${lineNum} │ ${COLORS.RESET}` : `${COLORS.TEXT_DIM}${lineNum} │ ${COLORS.RESET}`;
 
         if (isCurrentLine) {
-          // Renderizar cursor visible dentro de la línea
           const before = lineText.slice(0, this.cursorCol);
           const cursorChar = lineText.slice(this.cursorCol, this.cursorCol + 1) || ' ';
           const after = lineText.slice(this.cursorCol + 1);
-          screenLines.push(`  ${linePrefix}${before}${COLORS.INVERSE}${cursorChar}${COLORS.RESET}${after}`);
+          body.push(`  ${linePrefix}${before}${COLORS.INVERSE}${cursorChar}${COLORS.RESET}${after}`);
         } else {
-          screenLines.push(`  ${linePrefix}${lineText}`);
+          body.push(`  ${linePrefix}${lineText}`);
         }
       }
     }
 
-    const currentLength = screenLines.length;
-    const remaining = Math.max(1, height - currentLength - 4);
-    for (let i = 0; i < remaining; i++) {
-      screenLines.push('');
-    }
-
-    screenLines.push(
-      ...FooterComponent.render(
-        ['↑↓←→ Mover cursor', 'Ctrl+S Guardar', 'Ctrl+P Previsualizar', 'Esc Guardar y Salir'],
-        width
-      )
-    );
-
-    return screenLines;
+    return composeViewFrame({ width, height, header: top, body, footer, fill: true });
   }
 
   public handleKey(event: KeyPressEvent): void {
@@ -151,7 +150,33 @@ export class ChapterEditor implements ViewInterface {
     }
 
     if (this.isPreview) {
+      if (isScrollKey(event.key)) {
+        this.previewScroll.handleKey(event.key);
+        return;
+      }
       this.isPreview = false;
+      return;
+    }
+
+    // Rueda y PageUp/PageDown/Home/End desplazan el cursor por el documento.
+    if (isScrollKey(event.key)) {
+      const page = Math.max(1, this.lastBodyRows - 1);
+      if (event.key === 'up' || event.key === 'wheel-up') {
+        this.cursorRow = Math.max(0, this.cursorRow - (event.key === 'wheel-up' ? 3 : 1));
+      } else if (event.key === 'down' || event.key === 'wheel-down') {
+        this.cursorRow = Math.min(this.lines.length - 1, this.cursorRow + (event.key === 'wheel-down' ? 3 : 1));
+      } else if (event.key === 'pageup') {
+        this.cursorRow = Math.max(0, this.cursorRow - page);
+      } else if (event.key === 'pagedown') {
+        this.cursorRow = Math.min(this.lines.length - 1, this.cursorRow + page);
+      } else if (event.key === 'home') {
+        this.cursorCol = 0;
+        return;
+      } else if (event.key === 'end') {
+        this.cursorCol = this.lines[this.cursorRow]?.length ?? 0;
+        return;
+      }
+      this.cursorCol = Math.min(this.cursorCol, this.lines[this.cursorRow]?.length ?? 0);
       return;
     }
 

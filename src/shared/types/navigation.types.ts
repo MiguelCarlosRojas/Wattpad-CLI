@@ -17,6 +17,7 @@ export type ScreenId =
   | 'profile'
   | 'settings'
   | 'updates'
+  | 'monitoring'
   | 'logout'
   | 'conversation'
   | 'library'

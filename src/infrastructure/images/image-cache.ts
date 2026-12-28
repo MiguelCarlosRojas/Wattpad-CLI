@@ -46,8 +46,28 @@ export class ImageDiskCache {
     return this.root;
   }
 
-  public keyFor(url: string): string {
-    return crypto.createHash('sha256').update(url).digest('hex');
+  public keyFor(url: string, variant?: string): string {
+    const material = variant ? `${variant}|${url}` : url;
+    return crypto.createHash('sha256').update(material).digest('hex');
+  }
+
+  /** Elimina toda la caché de imágenes en disco (solo tras confirmación explícita). */
+  public clear(): { removedEntries: number; root: string } {
+    let removedEntries = 0;
+    try {
+      if (fs.existsSync(this.root)) {
+        for (const bucket of fs.readdirSync(this.root)) {
+          const bucketDir = path.join(this.root, bucket);
+          try {
+            if (fs.statSync(bucketDir).isDirectory()) {
+              removedEntries += fs.readdirSync(bucketDir).filter((f) => f.endsWith('.json')).length;
+            }
+          } catch {}
+        }
+        fs.rmSync(this.root, { recursive: true, force: true });
+      }
+    } catch {}
+    return { removedEntries, root: this.root };
   }
 
   private directoryFor(url: string): string {

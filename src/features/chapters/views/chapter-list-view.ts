@@ -8,7 +8,8 @@ import { SessionManager } from '../../../auth/session/session-manager';
 import { COLORS, selectionStyle } from '../../../shared/constants/colors.constants';
 import { formatDate } from '../../../shared/utils/string-utils';
 import { ManuscriptService } from '../../manuscripts/manuscript-service';
-import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
+import { composeViewFrame, resolveViewport, ScrollState } from '../../../platform/terminal/layout/viewport';
+import { truncate } from '../../../shared/utils/ansi';
 
 export class ChapterListView implements ViewInterface {
   public id = 'chapters' as const;
@@ -20,6 +21,9 @@ export class ChapterListView implements ViewInterface {
   private backups: string[] = [];
   private backupMode = false;
   private backupIndex = 0;
+  private scroll = new ScrollState();
+  private lastBodyRows = 6;
+  private backupScroll = new ScrollState();
 
   private onEditChapter: (story: StoryMetadata, chapter: ChapterMetadata) => void;
   private onNewChapter: (story: StoryMetadata) => void;
@@ -43,49 +47,79 @@ export class ChapterListView implements ViewInterface {
   }
 
   public render(width: number, height: number): string[] {
-    const lines: string[] = [];
+    const viewport = resolveViewport(width, height);
+    const { compact } = viewport;
     const user = SessionManager.getUsername();
+    const top: string[] = [
+      ...HeaderComponent.render({ width, connectedUser: user, height }),
+      `  ${COLORS.BOLD}${COLORS.ORANGE}Capítulos de:${COLORS.RESET} ${COLORS.TEXT_MAIN}${truncate(this.story.title, Math.max(12, width - 26))}${COLORS.RESET} (${this.chapters.length} partes)`,
+    ];
+    if (this.importPath !== null) top.push(`  ${COLORS.INFO}Ruta del documento a importar: ${truncate(this.importPath, Math.max(8, width - 38))}_${COLORS.RESET}`);
+    if (this.statusMessage) top.push(`  ${COLORS.TEXT_DIM}${truncate(this.statusMessage, Math.max(16, width - 4))}${COLORS.RESET}`);
+    if (!compact) top.push('');
 
-    lines.push(...HeaderComponent.render({ width, connectedUser: user }));
-    lines.push(`  ${COLORS.BOLD}${COLORS.ORANGE}Capítulos de:${COLORS.RESET} ${COLORS.TEXT_MAIN}${this.story.title}${COLORS.RESET} (${this.chapters.length} partes)`);
-    if (this.importPath !== null) lines.push(`  ${COLORS.INFO}Ruta del documento a importar: ${this.importPath}_${COLORS.RESET}`);
-    if (this.statusMessage) lines.push(`  ${COLORS.TEXT_DIM}${this.statusMessage}${COLORS.RESET}`);
-    lines.push('');
+    const content: string[] = [];
+    const cardStarts: number[] = [];
+    const cardEnds: number[] = [];
 
     if (this.backupMode) {
-      lines.push(`  ${COLORS.BOLD}Versiones locales disponibles (${this.backups.length})${COLORS.RESET}`);
-      this.backups.forEach((backup, index) => lines.push(`  ${index === this.backupIndex ? `${COLORS.ORANGE}❯` : ' '} ${backup.split(/[\\/]/).pop()}`));
-      lines.push('  Enter restaura la copia seleccionada; Esc cancela.');
+      content.push(`  ${COLORS.BOLD}Versiones locales disponibles (${this.backups.length})${COLORS.RESET}`);
+      this.backups.forEach((backup, index) => content.push(`  ${index === this.backupIndex ? `${COLORS.ORANGE}❯` : ' '} ${backup.split(/[\\/]/).pop()}`));
+      content.push('  Enter restaura la copia seleccionada; Esc cancela.');
+      content.push('');
     }
 
-    if (this.chapters.length === 0) {
-      lines.push(`  ${COLORS.TEXT_MUTED}Esta novela aún no tiene capítulos escritos.${COLORS.RESET}`);
-      lines.push(`  ${COLORS.TEXT_DIM}Presiona "N" o Enter para redactar tu primer capítulo.${COLORS.RESET}`);
-      lines.push('');
-    } else {
+    if (this.chapters.length === 0 && !this.backupMode) {
+      content.push(`  ${COLORS.TEXT_MUTED}Esta novela aún no tiene capítulos escritos.${COLORS.RESET}`);
+      content.push(`  ${COLORS.TEXT_DIM}Presiona "N" o Enter para redactar tu primer capítulo.${COLORS.RESET}`);
+      content.push('');
+    } else if (!this.backupMode) {
       const activeStyle = selectionStyle();
       this.chapters.forEach((ch, idx) => {
+        cardStarts[idx] = content.length;
         const isSelected = idx === this.selectedIndex;
         let statusBadge = `${COLORS.WARNING}Borrador${COLORS.RESET}`;
         if (ch.status === 'published') statusBadge = `${COLORS.SUCCESS}Publicado${COLORS.RESET}`;
         else if (ch.status === 'modified') statusBadge = `${COLORS.ORANGE}Modificado${COLORS.RESET}`;
 
         const paddedNum = String(ch.number).padStart(2, '0');
+        const title = truncate(ch.title, Math.max(12, width - 34));
         if (isSelected) {
-          lines.push(`  ${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} Capítulo ${paddedNum}: ${ch.title} ${COLORS.RESET}   ${statusBadge}`);
+          content.push(`  ${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} Capítulo ${paddedNum}: ${title} ${COLORS.RESET}   ${statusBadge}`);
         } else {
-          lines.push(`     ${COLORS.TEXT_MAIN}Capítulo ${paddedNum}: ${ch.title}${COLORS.RESET}   ${statusBadge}`);
+          content.push(`     ${COLORS.TEXT_MAIN}Capítulo ${paddedNum}: ${title}${COLORS.RESET}   ${statusBadge}`);
         }
-        lines.push(`      ${COLORS.TEXT_MUTED}${ch.wordsCount} palabras · ${ch.charsCount} caracteres · ${COLORS.TEXT_DIM}Modificado: ${formatDate(ch.updatedAt)}${COLORS.RESET}`);
-        lines.push('');
+        content.push(`      ${COLORS.TEXT_MUTED}${ch.wordsCount} palabras · ${ch.charsCount} caracteres · ${COLORS.TEXT_DIM}Modificado: ${formatDate(ch.updatedAt)}${COLORS.RESET}`);
+        content.push('');
+        cardEnds[idx] = content.length;
       });
     }
 
     const footer = FooterComponent.render(this.importPath !== null
       ? ['Escribir ruta', 'Enter Importar', 'Esc Cancelar']
-      : this.backupMode ? ['↑↓ Elegir versión', 'Enter Restaurar', 'Esc Cancelar']
-        : ['↑↓ Navegar', 'Enter Abrir y Editar', 'N Nuevo capítulo', 'I Importar documento', 'E Exportar', 'V Versiones', 'Esc Volver'], width);
-    return fitLines([...fitLines(lines, Math.max(5, height - 1 - footer.length)), ...footer], Math.max(8, height - 1));
+      : this.backupMode ? ['↑↓ Elegir versión', 'PgUp/PgDn', 'Enter Restaurar', 'Esc Cancelar']
+        : ['↑↓ Navegar', 'Enter Abrir y Editar', 'N Nuevo capítulo', 'I Importar documento', 'E Exportar', 'V Versiones', 'Esc Volver'], width, height);
+    const bodyRows = Math.max(1, viewport.frameRows - top.length - footer.length);
+    this.lastBodyRows = bodyRows;
+
+    if (this.backupMode) {
+      this.backupScroll.update(content.length, bodyRows);
+      const start = Math.max(0, Math.min(this.backups.length - 1, this.backupIndex) - 0);
+      if (start < this.backupScroll.offset) this.backupScroll.scrollTo(start);
+      else if (start + 1 > this.backupScroll.offset + bodyRows) this.backupScroll.scrollTo(start + 1 - bodyRows);
+    } else {
+      this.scroll.update(content.length, bodyRows);
+      if (this.chapters.length > 0 && cardStarts[this.selectedIndex] !== undefined) {
+        const start = cardStarts[this.selectedIndex]!;
+        const end = cardEnds[this.selectedIndex]!;
+        if (start < this.scroll.offset) this.scroll.scrollTo(start);
+        else if (end > this.scroll.offset + bodyRows) this.scroll.scrollTo(end - bodyRows);
+      }
+    }
+
+    const activeScroll = this.backupMode ? this.backupScroll : this.scroll;
+    const body = content.slice(activeScroll.offset, activeScroll.offset + bodyRows);
+    return composeViewFrame({ width, height, header: top, body, footer, fill: true });
   }
 
   public handleKey(event: KeyPressEvent): void {
@@ -107,8 +141,12 @@ export class ChapterListView implements ViewInterface {
     }
     if (this.backupMode) {
       if (event.key === 'escape') this.backupMode = false;
-      else if (event.key === 'up' && this.backups.length) this.backupIndex = (this.backupIndex - 1 + this.backups.length) % this.backups.length;
-      else if (event.key === 'down' && this.backups.length) this.backupIndex = (this.backupIndex + 1) % this.backups.length;
+      else if ((event.key === 'up' || event.key === 'wheel-up') && this.backups.length) this.backupIndex = (this.backupIndex - (event.key === 'wheel-up' ? 3 : 1) + this.backups.length * 10) % this.backups.length;
+      else if ((event.key === 'down' || event.key === 'wheel-down') && this.backups.length) this.backupIndex = (this.backupIndex + (event.key === 'wheel-down' ? 3 : 1)) % this.backups.length;
+      else if (event.key === 'pageup' && this.backups.length) this.backupIndex = Math.max(0, this.backupIndex - Math.max(1, this.lastBodyRows - 2));
+      else if (event.key === 'pagedown' && this.backups.length) this.backupIndex = Math.min(this.backups.length - 1, this.backupIndex + Math.max(1, this.lastBodyRows - 2));
+      else if (event.key === 'home' && this.backups.length) this.backupIndex = 0;
+      else if (event.key === 'end' && this.backups.length) this.backupIndex = this.backups.length - 1;
       else if (event.key === 'enter') {
         const chapter = this.chapters[this.selectedIndex];
         const backup = this.backups[this.backupIndex];
@@ -150,14 +188,27 @@ export class ChapterListView implements ViewInterface {
       return;
     }
 
+    if (this.backups.length > 0 && this.backupMode) {
+      // El modo de copias usa su propio estado; aquí no hay más acciones.
+    }
+    const pageSize = Math.max(1, Math.floor(this.lastBodyRows / 3));
     if (event.key === 'up' || event.key === 'wheel-up') {
       if (this.chapters.length > 0) {
-        this.selectedIndex = (this.selectedIndex - 1 + this.chapters.length) % this.chapters.length;
+        const delta = event.key === 'wheel-up' ? 3 : 1;
+        this.selectedIndex = (this.selectedIndex - delta + this.chapters.length * 10) % this.chapters.length;
       }
     } else if (event.key === 'down' || event.key === 'wheel-down') {
       if (this.chapters.length > 0) {
-        this.selectedIndex = (this.selectedIndex + 1) % this.chapters.length;
+        this.selectedIndex = (this.selectedIndex + (event.key === 'wheel-down' ? 3 : 1)) % this.chapters.length;
       }
+    } else if (event.key === 'pageup') {
+      this.selectedIndex = Math.max(0, this.selectedIndex - pageSize);
+    } else if (event.key === 'pagedown') {
+      this.selectedIndex = Math.min(Math.max(0, this.chapters.length - 1), this.selectedIndex + pageSize);
+    } else if (event.key === 'home') {
+      this.selectedIndex = 0;
+    } else if (event.key === 'end') {
+      this.selectedIndex = Math.max(0, this.chapters.length - 1);
     } else if (event.key === 'enter') {
       if (this.chapters.length > 0 && this.chapters[this.selectedIndex]) {
         this.onEditChapter(this.story, this.chapters[this.selectedIndex]);

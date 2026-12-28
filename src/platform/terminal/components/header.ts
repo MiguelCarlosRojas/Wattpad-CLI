@@ -3,6 +3,7 @@ import { ASCII_LOGO, APP_CONSTANTS } from '../../../shared/constants/app.constan
 import { SessionManager } from '../../../auth/session/session-manager';
 import { PanelComponent } from './panel';
 import { joinSides, shortenPath } from '../../../shared/utils/layout';
+import { truncate } from '../../../shared/utils/ansi';
 
 export interface HeaderOptions {
   subtitle1?: string;
@@ -11,6 +12,9 @@ export interface HeaderOptions {
   connectionStatus?: string;
   workingDir?: string;
   width?: number;
+  /** Altura real de la terminal: en pantallas pequeñas activa la cabecera compacta. */
+  height?: number;
+  compact?: boolean;
 }
 
 const STATUS_LABELS: Record<string, { label: string; color: string }> = {
@@ -29,6 +33,8 @@ const STATUS_LABELS: Record<string, { label: string; color: string }> = {
 export class HeaderComponent {
   public static render(options: HeaderOptions = {}): string[] {
     const width = Math.max(30, options.width || process.stdout.columns || 80);
+    const compact = options.compact === true || (options.height !== undefined && (options.height < 20 || width < 70));
+    if (compact) return this.renderCompact(options, width);
     const panelWidth = Math.max(28, width - 1);
     const innerWidth = panelWidth - 4;
 
@@ -72,5 +78,21 @@ export class HeaderComponent {
       }),
       '',
     ];
+  }
+
+  /**
+   * Cabecera de una sola fila para terminales pequeñas (40×12, 60×18) o
+   * mientras otras vistas necesitan todas las filas posibles para el cuerpo.
+   */
+  public static renderCompact(options: HeaderOptions = {}, widthOverride?: number): string[] {
+    const width = Math.max(20, widthOverride ?? options.width ?? process.stdout.columns ?? 80);
+    const user = options.connectedUser ?? SessionManager.getUsername();
+    const status = options.connectionStatus || STATUS_LABELS[SessionManager.getStatus()]?.label || 'Sin autenticar';
+    const statusColor = STATUS_LABELS[SessionManager.getStatus()]?.color || COLORS.TEXT_DIM;
+    const brand = `${COLORS.BOLD}${COLORS.ORANGE}◤ ${APP_CONSTANTS.NAME} ◢${COLORS.RESET} ${COLORS.TEXT_DIM}v${APP_CONSTANTS.VERSION}${COLORS.RESET}`;
+    const account = user
+      ? `${statusColor}●${COLORS.RESET} ${COLORS.TEXT_MAIN}@${user}${COLORS.RESET} ${COLORS.TEXT_DIM}·${COLORS.RESET} ${statusColor}${status}${COLORS.RESET}`
+      : `${COLORS.TEXT_DIM}○ Sin autenticar${COLORS.RESET}`;
+    return [truncate(`  ${brand}  ${account}`, Math.max(20, width - 1))];
   }
 }

@@ -46,6 +46,16 @@ export interface ImageVisualGraphics {
   renderedWidth?: number;
   renderedHeight?: number;
   fromCache: boolean;
+  /** Diagnóstico real del pipeline de imagen. */
+  imageFormat?: string;
+  decoder?: string;
+  algorithm?: string;
+  cellWidthPx?: number;
+  cellHeightPx?: number;
+  cellGeometrySource?: string;
+  colors?: number;
+  quality?: string;
+  limitations?: string;
 }
 
 export interface ImageVisualText {
@@ -57,6 +67,17 @@ export interface ImageVisualText {
   sourceHeight?: number;
   message?: string;
   fromCache?: boolean;
+  renderedWidth?: number;
+  renderedHeight?: number;
+  imageFormat?: string;
+  decoder?: string;
+  algorithm?: string;
+  cellWidthPx?: number;
+  cellHeightPx?: number;
+  cellGeometrySource?: string;
+  colors?: number;
+  quality?: string;
+  limitations?: string;
 }
 
 export type ImageVisual = ImageVisualGraphics | ImageVisualText;

@@ -35,6 +35,16 @@ export class FileManager {
     return path.join(this.rootDir, 'logs');
   }
 
+  /** Directorio privado para herramientas de desarrollador (no se crea en modo release). */
+  public static getDevDir(): string {
+    return path.join(this.rootDir, 'dev');
+  }
+
+  /** Almacenamiento aislado de métricas de desarrollo en ~/.wattpad/dev/metrics. */
+  public static getDevMetricsDir(): string {
+    return path.join(this.getDevDir(), 'metrics');
+  }
+
   /**
    * Inicializa la estructura de directorios en ~/.wattpad
    */

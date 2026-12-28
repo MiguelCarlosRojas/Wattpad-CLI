@@ -3,6 +3,8 @@ import readline from 'node:readline/promises';
 import { COLORS } from '../../shared/constants/colors.constants';
 import { APP_CONSTANTS } from '../../shared/constants/app.constants';
 import { ImageDiskCache } from '../../infrastructure/images/image-cache';
+import { resolveCellGeometry } from '../../infrastructure/images/image-geometry';
+import { LocalStore } from '../../infrastructure/persistence/local-store';
 import {
   buildTerminalReport,
   GraphicsProbe,
@@ -121,6 +123,25 @@ function printReport(report: TerminalReport): void {
   line('Decodificador', report.decoder ? 'Bun.Image disponible para JPEG/PNG/WebP' : 'no disponible; solo visor externo', report.decoder ? OK : FAIL);
   const enc = report.encoders;
   line('Códecs locales', `SIXEL ${enc.sixel ? '✓' : '×'} · Kitty ${enc.kitty ? '✓' : '×'} · iTerm2 ${enc.iterm2 ? '✓' : '×'} · Unicode ${enc.unicode ? '✓' : '×'}`, enc.sixel && enc.unicode ? OK : FAIL);
+  const geometry = resolveCellGeometry();
+  const qualitySetting = LocalStore.loadSettings().imageQuality;
+  const qualityLabel = qualitySetting === 'high' ? 'alta' : qualitySetting === 'balanced' ? 'equilibrada' : 'rápida';
+  const colorDetail = effectiveProtocol === 'sixel'
+    ? 'paleta fija de 240 colores'
+    : effectiveProtocol === 'kitty' || effectiveProtocol === 'iterm2'
+      ? 'PNG sin pérdida (24/32 bits)'
+      : effectiveProtocol === 'unicode'
+        ? 'ANSI TrueColor de bloques'
+        : 'sin salida gráfica inline (TTY requerida)';
+  const resizeAlgo = report.decoder ? 'lanczos3 (Bun.Image)' : 'promedio ponderado por alfa (respaldo)';
+  const limitNote = effectiveProtocol === 'unicode'
+    ? 'Fallback por bloques; no equivale a imagen nativa por píxeles.'
+    : effectiveProtocol === 'sixel'
+      ? 'Tamaño físico depende de la fuente del terminal.'
+      : 'Sin ampliación artificial por defecto.';
+  line('Geometría de celda', `${geometry.width}×${geometry.height} px (${geometry.source === 'override' ? 'declarada' : 'estimada por defecto'})`, INFO);
+  line('Algoritmo / calidad', `${resizeAlgo} · ${qualityLabel} · ${colorDetail}`, INFO);
+  line('Limitaciones', limitNote, effectiveProtocol === 'unicode' ? WARN : INFO);
 
   if (report.cache.readable) {
     line('Caché de imágenes', `${report.cache.entries} ${report.cache.entries === 1 ? 'imagen' : 'imágenes'} · ${bytes(report.cache.bytes)}`, OK);

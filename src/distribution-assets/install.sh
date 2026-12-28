@@ -65,7 +65,7 @@ if [[ -d "$app" ]]; then mv "$app" "$backup"; fi
 mv "$stage" "$app"
 cat > "$HOME/.local/bin/wattpad" <<'LAUNCHER'
 #!/usr/bin/env bash
-exec bun --no-env-file run "$HOME/.wattpad/app/src/index.ts" "$@"
+exec env BUILD_FLAVOR=release bun --no-env-file run "$HOME/.wattpad/app/src/index.ts" "$@"
 LAUNCHER
 chmod +x "$HOME/.local/bin/wattpad"
 "$HOME/.local/bin/wattpad" --version

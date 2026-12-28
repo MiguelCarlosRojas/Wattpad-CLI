@@ -1,12 +1,14 @@
 import { ViewInterface, KeyPressEvent, MenuItem } from '../../shared/types/navigation.types';
 import { HeaderComponent } from '../../platform/terminal/components/header';
 import { FooterComponent } from '../../platform/terminal/components/footer';
-import { MenuListComponent } from '../../platform/terminal/components/menu-list';
-import { COLORS } from '../../shared/constants/colors.constants';
+import { COLORS, selectionStyle } from '../../shared/constants/colors.constants';
+import { composeViewFrame, resolveViewport, selectionWindow } from '../../platform/terminal/layout/viewport';
+import { truncate } from '../../shared/utils/ansi';
 
 export class WelcomeView implements ViewInterface {
   public id = 'welcome' as const;
   private selectedIndex = 0;
+  private lastMenuRows = 6;
   private onSelectOption: (optionId: string) => void;
 
   private items: MenuItem[] = [
@@ -20,42 +22,52 @@ export class WelcomeView implements ViewInterface {
   }
 
   public render(width: number, height: number): string[] {
-    const lines: string[] = [];
-
-    // Encabezado oficial no autenticado (mantiene su diseño original)
-    lines.push(...HeaderComponent.render({ width }));
-
-    // Título y descripción con margen izquierdo uniforme de 2 espacios (sin centrado horizontal)
-    lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Bienvenido a Wattpad CLI${COLORS.RESET}`);
-    lines.push('');
-    lines.push(`  ${COLORS.TEXT_MUTED}Escribe, descubre y administra tus historias.${COLORS.RESET}`);
-    lines.push('');
-
-    // Menú interactivo alineado a la izquierda con sangría consistente y cursor en la misma columna
-    const menuLines = MenuListComponent.render(this.items, this.selectedIndex, {
-      indent: 2,
-      extraSpacing: true,
-    });
-    lines.push(...menuLines);
-
-    // Relleno proporcional dinámico para situar el pie en la parte inferior
-    const currentLines = lines.length;
-    const remaining = Math.max(1, height - currentLines - 4);
-    for (let i = 0; i < remaining; i++) {
-      lines.push('');
+    const viewport = resolveViewport(width, height);
+    const header = HeaderComponent.render({ width, height, connectedUser: null });
+    const top: string[] = [
+      ...header,
+      `  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Bienvenido a Wattpad CLI${COLORS.RESET}`,
+      '',
+      `  ${COLORS.TEXT_MUTED}${truncate('Escribe, descubre y administra tus historias.', Math.max(8, width - 4))}${COLORS.RESET}`,
+      '',
+    ];
+    const footer = FooterComponent.render(['↑↓ Navegar', 'Enter Seleccionar', 'Esc Salir', 'Ctrl+C Salir'], width, height);
+    const bodyRows = Math.max(1, viewport.frameRows - top.length - footer.length);
+    const menuRows = Math.max(1, Math.floor(bodyRows / 2));
+    this.lastMenuRows = menuRows;
+    const win = selectionWindow(this.items.length, this.selectedIndex, menuRows);
+    // Reconstruye el menú conservando el resaltado de la ventana visible.
+    const activeStyle = selectionStyle();
+    const body: string[] = [];
+    for (let i = win.start; i < win.end; i++) {
+      const item = this.items[i]!;
+      const selected = i === this.selectedIndex;
+      const label = truncate(item.label, Math.max(8, width - 8));
+      if (selected) {
+        body.push(`  ${activeStyle} ${COLORS.ORANGE}❯${COLORS.RESET}${activeStyle} ${label} ${COLORS.RESET}`);
+      } else {
+        body.push(`    ${COLORS.TEXT_MAIN}${label}${COLORS.RESET}`);
+      }
+      if (item.subtitle) body.push(`      ${COLORS.TEXT_DIM}${truncate(item.subtitle, Math.max(8, width - 8))}${COLORS.RESET}`);
+      if (i < win.end - 1) body.push('');
     }
-
-    // Pie con navegación
-    lines.push(...FooterComponent.render(['↑↓ Navegar', 'Enter Seleccionar', 'Esc Salir', 'Ctrl+C Salir'], width));
-
-    return lines;
+    return composeViewFrame({ width, height, header: top, body, footer, fill: true });
   }
 
   public handleKey(event: KeyPressEvent): void {
-    if (event.key === 'up') {
-      this.selectedIndex = (this.selectedIndex - 1 + this.items.length) % this.items.length;
-    } else if (event.key === 'down') {
-      this.selectedIndex = (this.selectedIndex + 1) % this.items.length;
+    const page = Math.max(1, this.lastMenuRows - 1);
+    if (event.key === 'up' || event.key === 'wheel-up') {
+      this.selectedIndex = (this.selectedIndex - (event.key === 'wheel-up' ? 3 : 1) + this.items.length * 10) % this.items.length;
+    } else if (event.key === 'down' || event.key === 'wheel-down') {
+      this.selectedIndex = (this.selectedIndex + (event.key === 'wheel-down' ? 3 : 1)) % this.items.length;
+    } else if (event.key === 'pageup') {
+      this.selectedIndex = Math.max(0, this.selectedIndex - page);
+    } else if (event.key === 'pagedown') {
+      this.selectedIndex = Math.min(this.items.length - 1, this.selectedIndex + page);
+    } else if (event.key === 'home') {
+      this.selectedIndex = 0;
+    } else if (event.key === 'end') {
+      this.selectedIndex = this.items.length - 1;
     } else if (event.key === 'enter') {
       const selected = this.items[this.selectedIndex];
       if (selected) {

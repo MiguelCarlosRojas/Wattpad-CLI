@@ -15,6 +15,15 @@ export interface PresentedImageBlock {
   renderedWidth?: number;
   renderedHeight?: number;
   fromCache?: boolean;
+  imageFormat?: string;
+  decoder?: string;
+  algorithm?: string;
+  cellWidthPx?: number;
+  cellHeightPx?: number;
+  cellGeometrySource?: string;
+  colors?: number;
+  quality?: string;
+  limitations?: string;
 }
 
 /**
@@ -56,6 +65,15 @@ export function presentImage(
       renderedWidth: visual.renderedWidth,
       renderedHeight: visual.renderedHeight,
       fromCache: visual.fromCache,
+      imageFormat: visual.imageFormat,
+      decoder: visual.decoder,
+      algorithm: visual.algorithm,
+      cellWidthPx: visual.cellWidthPx,
+      cellHeightPx: visual.cellHeightPx,
+      cellGeometrySource: visual.cellGeometrySource,
+      colors: visual.colors,
+      quality: visual.quality,
+      limitations: visual.limitations,
       message: `${visual.fromCache ? 'Desde caché local' : 'Descargada de Wattpad'}${resLabel}`,
     };
   }
@@ -73,8 +91,18 @@ export function presentImage(
       resolvedUrl: visual.resolvedUrl,
       sourceWidth: visual.sourceWidth,
       sourceHeight: visual.sourceHeight,
+      renderedWidth: visual.renderedWidth,
+      renderedHeight: visual.renderedHeight,
       fromCache: visual.fromCache,
-      message: `${visual.fromCache ? 'Desde caché local' : 'Descargada de Wattpad'}${resLabel}`,
+      imageFormat: visual.imageFormat,
+      decoder: visual.decoder,
+      algorithm: visual.algorithm,
+      cellWidthPx: visual.cellWidthPx,
+      cellHeightPx: visual.cellHeightPx,
+      cellGeometrySource: visual.cellGeometrySource,
+      quality: visual.quality,
+      limitations: visual.limitations,
+      message: `Fallback Unicode (bloques de media altura, no imagen nativa) · ${visual.fromCache ? 'desde caché local' : 'descargada de Wattpad'}${resLabel}`,
     };
   }
 
@@ -84,5 +112,16 @@ export function presentImage(
     message: visual.message,
     sourcePath: visual.sourcePath,
     resolvedUrl: visual.resolvedUrl,
+    sourceWidth: visual.sourceWidth,
+    sourceHeight: visual.sourceHeight,
+    imageFormat: visual.imageFormat,
+    decoder: visual.decoder,
+    algorithm: visual.algorithm,
+    cellWidthPx: visual.cellWidthPx,
+    cellHeightPx: visual.cellHeightPx,
+    cellGeometrySource: visual.cellGeometrySource,
+    colors: visual.colors,
+    quality: visual.quality,
+    limitations: visual.limitations,
   };
 }

@@ -90,9 +90,9 @@ export class AnsiRenderer {
     return {
       width: dim.columns,
       height: dim.rows,
-      contentStartRow: 6,
+      contentStartRow: 1,
       contentStartColumn: 2,
-      footerRow: Math.max(8, dim.rows - 2),
+      footerRow: Math.max(1, dim.rows - 1),
     };
   }
 
@@ -118,7 +118,7 @@ export class AnsiRenderer {
    */
   public static buildFrameLines(lines: string[], width: number, height: number): string[] {
     const safeWidth = Math.max(10, width);
-    const targetRowCount = Math.max(8, height - 1);
+    const targetRowCount = Math.max(1, Math.floor(height) - 1);
     const normalized = normalizeFrameLines(lines);
     const frameLines: string[] = [];
 
@@ -162,7 +162,7 @@ export class AnsiRenderer {
     const dim = this.getDimensions();
     const width = dim.columns;
     const height = dim.rows;
-    const targetRowCount = Math.max(8, height - 1);
+    const targetRowCount = Math.max(1, Math.floor(height) - 1);
 
     const frameLines = this.buildFrameLines(lines, width, height);
     const safePlacements = this.clampPlacements(placements, width, targetRowCount);

@@ -7,19 +7,105 @@ import { StoryMetadata } from '../../shared/types/story.types';
 import { ChapterMetadata } from '../../shared/types/chapter.types';
 import { LibraryItem } from '../../shared/types/library.types';
 
+export type ImageQualitySetting = 'high' | 'balanced' | 'fast';
+export type ImageProtocolSetting = 'auto' | 'sixel' | 'kitty' | 'iterm2' | 'unicode' | 'none';
+export type MetricsLogLevelSetting = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'FATAL';
+
 export interface CliSettings {
   theme: 'dark' | 'zen';
   autoSaveIntervalSeconds: number;
   documentsDir: string;
   defaultLanguage: string;
+  // Terminal
+  imageProtocol: ImageProtocolSetting;
+  // Imágenes
+  imageQuality: ImageQualitySetting;
+  imageCacheTtlDays: number;
+  // Actualizaciones
+  autoUpdates: boolean;
+  updateChannel: 'stable' | 'beta';
+  updateCheckIntervalHours: number;
+  // Monitorización
+  metricsEnabled: boolean;
+  metricsLogLevel: MetricsLogLevelSetting;
+  metricsRetentionDays: number;
+  // Datos
+  autoSaveEnabled: boolean;
 }
 
-const DEFAULT_SETTINGS: CliSettings = {
-  theme: 'dark',
-  autoSaveIntervalSeconds: 30,
-  documentsDir: path.join(FileManager.getRoot(), 'manuscripts', 'stories'),
-  defaultLanguage: 'es',
-};
+export function getDefaultSettings(): CliSettings {
+  return {
+    theme: 'dark',
+    autoSaveIntervalSeconds: 30,
+    documentsDir: path.join(FileManager.getRoot(), 'manuscripts', 'stories'),
+    defaultLanguage: 'es',
+    imageProtocol: 'auto',
+    imageQuality: 'high',
+    imageCacheTtlDays: 14,
+    autoUpdates: true,
+    updateChannel: 'stable',
+    updateCheckIntervalHours: 12,
+    metricsEnabled: true,
+    metricsLogLevel: 'WARNING',
+    metricsRetentionDays: 14,
+    autoSaveEnabled: true,
+  };
+}
+
+function sanitizeSettings(raw: Partial<CliSettings> | null | undefined): CliSettings {
+  const defaults = getDefaultSettings();
+  const input = raw && typeof raw === 'object' ? raw : {};
+  const theme = input.theme === 'zen' ? 'zen' : 'dark';
+  const autoSaveIntervalSeconds = Number.isFinite(input.autoSaveIntervalSeconds)
+    ? Math.max(5, Math.min(300, Math.round(Number(input.autoSaveIntervalSeconds))))
+    : defaults.autoSaveIntervalSeconds;
+  const allowedLanguages = ['es', 'en', 'pt'];
+  const defaultLanguage = typeof input.defaultLanguage === 'string' && allowedLanguages.includes(input.defaultLanguage)
+    ? input.defaultLanguage
+    : defaults.defaultLanguage;
+  const allowedProtocols: ImageProtocolSetting[] = ['auto', 'sixel', 'kitty', 'iterm2', 'unicode', 'none'];
+  const imageProtocol = allowedProtocols.includes(input.imageProtocol as ImageProtocolSetting)
+    ? input.imageProtocol as ImageProtocolSetting
+    : defaults.imageProtocol;
+  const allowedQualities: ImageQualitySetting[] = ['high', 'balanced', 'fast'];
+  const imageQuality = allowedQualities.includes(input.imageQuality as ImageQualitySetting)
+    ? input.imageQuality as ImageQualitySetting
+    : defaults.imageQuality;
+  const imageCacheTtlDays = Number.isFinite(input.imageCacheTtlDays)
+    ? Math.max(1, Math.min(90, Math.round(Number(input.imageCacheTtlDays))))
+    : defaults.imageCacheTtlDays;
+  const updateChannel = input.updateChannel === 'beta' ? 'beta' : 'stable';
+  const updateCheckIntervalHours = Number.isFinite(input.updateCheckIntervalHours)
+    ? Math.max(1, Math.min(168, Math.round(Number(input.updateCheckIntervalHours))))
+    : defaults.updateCheckIntervalHours;
+  const allowedLevels: MetricsLogLevelSetting[] = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'FATAL'];
+  const metricsLogLevel = allowedLevels.includes(input.metricsLogLevel as MetricsLogLevelSetting)
+    ? input.metricsLogLevel as MetricsLogLevelSetting
+    : defaults.metricsLogLevel;
+  const metricsRetentionDays = Number.isFinite(input.metricsRetentionDays)
+    ? Math.max(1, Math.min(365, Math.round(Number(input.metricsRetentionDays))))
+    : defaults.metricsRetentionDays;
+  return {
+    ...defaults,
+    ...input,
+    theme,
+    autoSaveIntervalSeconds,
+    defaultLanguage,
+    documentsDir: typeof input.documentsDir === 'string' && input.documentsDir.trim()
+      ? input.documentsDir
+      : defaults.documentsDir,
+    imageProtocol,
+    imageQuality,
+    imageCacheTtlDays,
+    autoUpdates: typeof input.autoUpdates === 'boolean' ? input.autoUpdates : defaults.autoUpdates,
+    updateChannel,
+    updateCheckIntervalHours,
+    metricsEnabled: typeof input.metricsEnabled === 'boolean' ? input.metricsEnabled : defaults.metricsEnabled,
+    metricsLogLevel,
+    metricsRetentionDays,
+    autoSaveEnabled: typeof input.autoSaveEnabled === 'boolean' ? input.autoSaveEnabled : defaults.autoSaveEnabled,
+  };
+}
 
 /**
  * Almacén de persistencia local soberana basada en JSON
@@ -90,16 +176,23 @@ export class LocalStore {
     FileManager.ensureStructure();
     const file = path.join(FileManager.getConfigDir(), 'settings.json');
     const loaded = FileManager.readJson<Partial<CliSettings>>(file);
-    return { ...DEFAULT_SETTINGS, ...loaded };
+    return sanitizeSettings(loaded);
   }
 
   /**
-   * Guarda la configuración del CLI
+   * Guarda la configuración del CLI preservando claves desconocidas que
+   * pudieran existir de versiones anteriores o integraciones locales.
    */
   public static saveSettings(settings: CliSettings): void {
     FileManager.ensureStructure();
     const file = path.join(FileManager.getConfigDir(), 'settings.json');
-    FileManager.writeJson(file, settings);
+    const existing = FileManager.readJson<Record<string, unknown>>(file);
+    const safe = sanitizeSettings(settings);
+    const merged: Record<string, unknown> = {
+      ...(existing && typeof existing === 'object' ? existing : {}),
+      ...safe,
+    };
+    FileManager.writeJson(file, merged);
   }
 
   /**

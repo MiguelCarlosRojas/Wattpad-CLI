@@ -7,6 +7,7 @@ import { runUpdateCommand } from '../../infrastructure/update/update-service';
 import { runDoctor } from '../../infrastructure/diagnostics/doctor';
 import { runTerminalCommand } from '../../platform/terminal/terminal-commands';
 import { applyTerminalPreferences } from '../../platform/terminal/terminal-config';
+import { isDeveloperBuild } from '../../shared/config/build-flavor';
 
 export async function bootstrap(): Promise<void> {
   const args = process.argv.slice(2);
@@ -38,6 +39,12 @@ export async function bootstrap(): Promise<void> {
     return;
   }
 
+  if (isDeveloperBuild() && args[0]?.toLowerCase() === 'dev') {
+    const { runDevCommand } = await import('../../infrastructure/observability/metrics-cli');
+    runDevCommand(args.slice(1));
+    return;
+  }
+
   if (args.includes('--help') || args.includes('-h') || args.includes('help')) {
     const lines = HeaderComponent.render({ width: 80 });
     console.log(lines.join('\n'));
@@ -59,6 +66,9 @@ export async function bootstrap(): Promise<void> {
     console.log(`    wattpad doctor   : Diagnóstico con estados OK/PARTIAL/UNAVAILABLE/UNSUPPORTED/NOT_CHECKED`);
     console.log(`    wattpad terminal : Terminal, protocolos gráficos y configuración reversible`);
     console.log(`    wattpad /update  : Comprobar e instalar actualizaciones verificadas`);
+    if (isDeveloperBuild()) {
+      console.log(`    wattpad dev      : Herramientas internas de desarrollo (métricas y errores)`);
+    }
     console.log('');
     console.log(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Navegación universal:${COLORS.RESET}`);
     console.log(`    ↑ / ↓   : Moverse entre elementos`);
@@ -69,6 +79,13 @@ export async function bootstrap(): Promise<void> {
     console.log(`    Ctrl+P  : Abrir paleta rápida de comandos`);
     console.log(`    Ctrl+C  : Salir de forma segura\n`);
     process.exit(0);
+  }
+
+  // Cualquier comando posicional no registrado (incluidos `metrics` o `dev` en release)
+  // devuelve el error genérico sin revelar herramientas internas.
+  if (args.length > 0 && !args[0]!.startsWith('-')) {
+    console.error(`\n  Comando desconocido: ${args[0]}. Usa \`wattpad --help\` para ver los comandos disponibles.\n`);
+    process.exit(1);
   }
 
   // Iniciar la TUI interactiva

@@ -10,7 +10,7 @@ import { truncate } from '../../../shared/utils/ansi';
 import { openExternalUrl } from '../../../platform/browser/open-external';
 import { WattpadApiClient } from '../../../infrastructure/wattpad/wattpad-api';
 import { DataState, dataStateLine } from '../../../shared/constants/data-state.constants';
-import { fitLines } from '../../../platform/terminal/layout/terminal-layout';
+import { composeViewFrame, resolveViewport, ScrollState } from '../../../platform/terminal/layout/viewport';
 
 /**
  * Comentarios y actividad pública.
@@ -30,6 +30,9 @@ export class InboxView implements ViewInterface {
   private loading = false;
   private state: DataState = 'fresh';
   private message = '';
+  private storiesScroll = new ScrollState();
+  private chaptersScroll = new ScrollState();
+  private lastBodyRows = 6;
 
   constructor(private onBack: () => void) {}
 
@@ -120,60 +123,79 @@ export class InboxView implements ViewInterface {
   }
 
   public render(width: number, height: number): string[] {
-    const lines = HeaderComponent.render({ width, connectedUser: SessionManager.getUsername() });
-    lines.push(`  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Comentarios y actividad${COLORS.RESET}`);
-    lines.push(`  ${COLORS.TEXT_MUTED}Wattpad retiró los mensajes privados el 6 de mayo de 2024. Esta sección no es un buzón de DMs.${COLORS.RESET}`);
-    lines.push(`  ${COLORS.TEXT_DIM}Se muestran recuentos públicos reales y se abre el capítulo oficial para leer los comentarios.${COLORS.RESET}`);
-    lines.push('');
-    lines.push(dataStateLine(this.state, this.message));
-    lines.push('');
+    const viewport = resolveViewport(width, height);
+    const { compact } = viewport;
+    const top: string[] = [
+      ...HeaderComponent.render({ width, connectedUser: SessionManager.getUsername(), height }),
+      `  ${COLORS.BOLD}${COLORS.TEXT_MAIN}Comentarios y actividad${COLORS.RESET}`,
+      `  ${COLORS.TEXT_MUTED}Wattpad retiró los mensajes privados el 6 de mayo de 2024. Esta sección no es un buzón de DMs.${COLORS.RESET}`,
+    ];
+    if (!compact) top.push(`  ${COLORS.TEXT_DIM}Se muestran recuentos públicos reales y se abre el capítulo oficial para leer los comentarios.${COLORS.RESET}`);
+    top.push('');
+    top.push(dataStateLine(this.state, truncate(this.message, Math.max(16, width - 6))));
+    if (!compact) top.push('');
+
+    const content: string[] = [];
+    const cardStarts: number[] = [];
+    const cardEnds: number[] = [];
 
     if (this.loading) {
-      lines.push(`  ${COLORS.ORANGE}Consultando Wattpad...${COLORS.RESET}`);
+      content.push(`  ${COLORS.ORANGE}Consultando Wattpad...${COLORS.RESET}`);
     } else if (this.mode === 'chapters' && this.details) {
       const story = this.stories[this.selectedStory];
-      lines.push(`  ${COLORS.BOLD}${COLORS.ORANGE}${this.details.title}${COLORS.RESET}`);
-      lines.push(`  ${COLORS.TEXT_MUTED}Comentarios totales:${COLORS.RESET} ${formatNumber(this.details.comments ?? story?.comments ?? 0)} · ${COLORS.TEXT_MUTED}Capítulos:${COLORS.RESET} ${this.details.parts.length}`);
-      lines.push(`  ${COLORS.TEXT_DIM}Los comentarios no se descargan: el recuento y la fecha provienen de Wattpad y el enlace abre el capítulo oficial.${COLORS.RESET}`);
-      lines.push('');
+      content.push(`  ${COLORS.BOLD}${COLORS.ORANGE}${truncate(this.details.title, Math.max(12, width - 8))}${COLORS.RESET}`);
+      content.push(`  ${COLORS.TEXT_MUTED}Comentarios totales:${COLORS.RESET} ${formatNumber(this.details.comments ?? story?.comments ?? 0)} · ${COLORS.TEXT_MUTED}Capítulos:${COLORS.RESET} ${this.details.parts.length}`);
+      content.push(`  ${COLORS.TEXT_DIM}Los comentarios no se descargan: el recuento y la fecha provienen de Wattpad y el enlace abre el capítulo oficial.${COLORS.RESET}`);
+      content.push('');
 
-      const pageSize = Math.max(1, Math.min(10, height - 18));
-      const start = Math.max(0, Math.min(this.selectedChapter - Math.floor(pageSize / 2), this.details.parts.length - pageSize));
-      this.details.parts.slice(start, start + pageSize).forEach((part, index) => {
-        const actualIndex = start + index;
+      this.details.parts.forEach((part, actualIndex) => {
+        cardStarts[actualIndex] = content.length;
         const isSelected = actualIndex === this.selectedChapter;
         const pointer = isSelected ? `${COLORS.ORANGE}❯${COLORS.RESET} ` : '  ';
         const titleStyle = isSelected ? `${COLORS.BOLD}${COLORS.ORANGE}` : COLORS.TEXT_MAIN;
         const comments = part.comments === undefined ? 'sin dato de comentarios' : `${formatNumber(part.comments)} comentarios`;
         const updated = part.modifiedAt ? formatDate(part.modifiedAt) : 'sin fecha';
-        lines.push(`  ${pointer}${titleStyle}${part.title || `Parte ${actualIndex + 1}`}${COLORS.RESET}`);
-        lines.push(`      ${COLORS.TEXT_MUTED}${comments} · ${updated}${COLORS.RESET}`);
-        lines.push('');
+        content.push(`  ${pointer}${titleStyle}${truncate(part.title || `Parte ${actualIndex + 1}`, Math.max(12, width - 12))}${COLORS.RESET}`);
+        content.push(`      ${COLORS.TEXT_MUTED}${comments} · ${updated}${COLORS.RESET}`);
+        content.push('');
+        cardEnds[actualIndex] = content.length;
       });
     } else if (!this.stories.length) {
-      lines.push(`  ${COLORS.TEXT_MUTED}${this.state === 'unavailable' ? 'No se puede confirmar la actividad porque la consulta falló.' : 'No hay publicaciones disponibles para mostrar.'}${COLORS.RESET}`);
-      lines.push('');
-      lines.push(`  ${COLORS.TEXT_DIM}Puedes abrir tus obras en Wattpad para revisar la actividad desde la página oficial.${COLORS.RESET}`);
+      content.push(`  ${COLORS.TEXT_MUTED}${this.state === 'unavailable' ? 'No se puede confirmar la actividad porque la consulta falló.' : 'No hay publicaciones disponibles para mostrar.'}${COLORS.RESET}`);
+      content.push('');
+      content.push(`  ${COLORS.TEXT_DIM}Puedes abrir tus obras en Wattpad para revisar la actividad desde la página oficial.${COLORS.RESET}`);
     } else {
-      const pageSize = Math.max(1, Math.min(6, height - 18));
-      const start = Math.max(0, Math.min(this.selectedStory - Math.floor(pageSize / 2), this.stories.length - pageSize));
-      this.stories.slice(start, start + pageSize).forEach((story, index) => {
-        const actualIndex = start + index;
+      this.stories.forEach((story, actualIndex) => {
+        cardStarts[actualIndex] = content.length;
         const isSelected = actualIndex === this.selectedStory;
         const pointer = isSelected ? `${COLORS.ORANGE}❯${COLORS.RESET} ` : '  ';
         const titleStyle = isSelected ? `${COLORS.BOLD}${COLORS.ORANGE}` : COLORS.TEXT_MAIN;
-        lines.push(`  ${pointer}${titleStyle}${story.title}${COLORS.RESET}`);
-        lines.push(`      ${COLORS.TEXT_MUTED}Comentarios:${COLORS.RESET} ${formatNumber(story.comments)} · ${COLORS.TEXT_MUTED}Capítulos:${COLORS.RESET} ${story.totalChapters} · ${COLORS.TEXT_MUTED}Actualizada:${COLORS.RESET} ${story.updatedAt ? formatDate(story.updatedAt) : 'sin fecha'}`);
-        lines.push(`      ${COLORS.TEXT_DIM}${truncate(story.description || 'Sin descripción', width - 10)}${COLORS.RESET}`);
-        if (story.coverUrl) lines.push(`      ${COLORS.TEXT_DIM}Portada: ${story.coverUrl}${COLORS.RESET}`);
-        lines.push('');
+        content.push(`  ${pointer}${titleStyle}${truncate(story.title, Math.max(12, width - 8))}${COLORS.RESET}`);
+        content.push(`      ${COLORS.TEXT_MUTED}Comentarios:${COLORS.RESET} ${formatNumber(story.comments)} · ${COLORS.TEXT_MUTED}Capítulos:${COLORS.RESET} ${story.totalChapters} · ${COLORS.TEXT_MUTED}Actualizada:${COLORS.RESET} ${story.updatedAt ? formatDate(story.updatedAt) : 'sin fecha'}`);
+        content.push(`      ${COLORS.TEXT_DIM}${truncate(story.description || 'Sin descripción', Math.max(12, width - 10))}${COLORS.RESET}`);
+        if (story.coverUrl) content.push(`      ${COLORS.TEXT_DIM}Portada: ${truncate(story.coverUrl, Math.max(12, width - 20))}${COLORS.RESET}`);
+        content.push('');
+        cardEnds[actualIndex] = content.length;
       });
     }
 
     const footer = FooterComponent.render(this.mode === 'chapters'
-      ? ['↑↓ Elegir capítulo', 'Enter Abrir en Wattpad', 'O Abrir historia', 'Esc Volver']
-      : ['↑↓ Elegir historia', 'Enter Ver capítulos', 'O Abrir en Wattpad', 'R Actualizar', 'Esc Volver'], width);
-    return fitLines([...fitLines(lines, Math.max(5, height - 1 - footer.length)), ...footer], Math.max(8, height - 1));
+      ? ['↑↓ Elegir capítulo', 'PgUp/PgDn', 'Enter Abrir en Wattpad', 'O Abrir historia', 'Esc Volver']
+      : ['↑↓ Elegir historia', 'PgUp/PgDn', 'Enter Ver capítulos', 'O Abrir en Wattpad', 'R Actualizar', 'Esc Volver'], width, height);
+    const bodyRows = Math.max(1, viewport.frameRows - top.length - footer.length);
+    this.lastBodyRows = bodyRows;
+
+    const activeScroll = this.mode === 'chapters' ? this.chaptersScroll : this.storiesScroll;
+    activeScroll.update(content.length, bodyRows);
+    const selectedIndex = this.mode === 'chapters' ? this.selectedChapter : this.selectedStory;
+    if (cardStarts[selectedIndex] !== undefined) {
+      const start = cardStarts[selectedIndex]!;
+      const end = cardEnds[selectedIndex]!;
+      if (start < activeScroll.offset) activeScroll.scrollTo(start);
+      else if (end > activeScroll.offset + bodyRows) activeScroll.scrollTo(end - bodyRows);
+    }
+    const body = content.slice(activeScroll.offset, activeScroll.offset + bodyRows);
+    return composeViewFrame({ width, height, header: top, body, footer, fill: true });
   }
 
   public async handleKey(event: KeyPressEvent): Promise<void> {
@@ -199,11 +221,29 @@ export class InboxView implements ViewInterface {
       return;
     }
 
+    const moveItem = (current: number, total: number, eventKey: string, page: number): number => {
+      if (total <= 0) return current;
+      if (eventKey === 'up' || eventKey === 'wheel-up') {
+        const delta = eventKey === 'wheel-up' ? 3 : 1;
+        return (current - delta + total * 10) % total;
+      }
+      if (eventKey === 'down' || eventKey === 'wheel-down') {
+        return (current + (eventKey === 'wheel-down' ? 3 : 1)) % total;
+      }
+      if (eventKey === 'pageup') return Math.max(0, current - page);
+      if (eventKey === 'pagedown') return Math.min(total - 1, current + page);
+      if (eventKey === 'home') return 0;
+      if (eventKey === 'end') return total - 1;
+      return current;
+    };
+    const scrollKey = ['up', 'down', 'wheel-up', 'wheel-down', 'pageup', 'pagedown', 'home', 'end'].includes(event.key);
+    const page = Math.max(1, Math.floor(this.lastBodyRows / 4) - 1);
+
     if (this.mode === 'chapters' && this.details) {
       const parts = this.details.parts;
-      if ((event.key === 'up' || event.key === 'wheel-up') && parts.length) this.selectedChapter = (this.selectedChapter - 1 + parts.length) % parts.length;
-      else if ((event.key === 'down' || event.key === 'wheel-down') && parts.length) this.selectedChapter = (this.selectedChapter + 1) % parts.length;
-      else if (event.key === 'enter') {
+      if (scrollKey && parts.length) {
+        this.selectedChapter = moveItem(this.selectedChapter, parts.length, event.key, page);
+      } else if (event.key === 'enter') {
         const story = this.stories[this.selectedStory];
         if (story) this.openChapterPage(story, parts[this.selectedChapter]);
       } else if (event.key.toLowerCase() === 'o') {
@@ -212,9 +252,9 @@ export class InboxView implements ViewInterface {
       return;
     }
 
-    if ((event.key === 'up' || event.key === 'wheel-up') && this.stories.length) this.selectedStory = (this.selectedStory - 1 + this.stories.length) % this.stories.length;
-    else if ((event.key === 'down' || event.key === 'wheel-down') && this.stories.length) this.selectedStory = (this.selectedStory + 1) % this.stories.length;
-    else if (event.key === 'enter') {
+    if (scrollKey && this.stories.length) {
+      this.selectedStory = moveItem(this.selectedStory, this.stories.length, event.key, page);
+    } else if (event.key === 'enter') {
       const story = this.stories[this.selectedStory];
       if (story) await this.loadChapters(story);
     } else if (event.key.toLowerCase() === 'o') {

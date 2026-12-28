@@ -1,6 +1,7 @@
 import { ViewInterface, KeyPressEvent, ScreenId } from '../shared/types/navigation.types';
 import { HeaderComponent } from '../platform/terminal/components/header';
 import { FooterComponent } from '../platform/terminal/components/footer';
+import { isDeveloperBuild } from '../shared/config/build-flavor';
 import { PanelComponent } from '../platform/terminal/components/panel';
 import { SessionManager } from '../auth/session/session-manager';
 import { LocalStore } from '../infrastructure/persistence/local-store';
@@ -8,6 +9,7 @@ import { StoryMetadata } from '../shared/types/story.types';
 import { COLORS, selectionStyle } from '../shared/constants/colors.constants';
 import { composeSideBySide } from '../shared/utils/layout';
 import { resolveLayout, mainPanelWidth, fitLines, TerminalLayout } from '../platform/terminal/layout/terminal-layout';
+import { isScrollKey, ScrollState } from '../platform/terminal/layout/viewport';
 import { truncate, visibleLength } from '../shared/utils/ansi';
 
 type NavGroup = 'EXPLORAR' | 'CREAR' | 'ACTIVIDAD' | 'CUENTA';
@@ -43,6 +45,7 @@ export class MainMenuView implements ViewInterface {
   private selectedIndex = 0;
   private selectedId: ScreenId = 'search';
   private showHelp = false;
+  private helpScroll = new ScrollState();
   private pendingLogout = false;
   private statusMessage = '';
   private stats = { stories: 0, chapters: 0, latest: null as StoryMetadata | null };
@@ -54,6 +57,9 @@ export class MainMenuView implements ViewInterface {
     { id: 'create-story', label: 'Crear historia', description: 'Crea un manuscrito local y escribe capítulos incluso sin conexión.', group: 'CREAR', badge: 'LOCAL', badgeColor: COLORS.INFO },
     { id: 'notifications', label: 'Notificaciones', description: 'Se consultan en el sitio oficial de Wattpad. La CLI no lee tu bandeja privada.', group: 'ACTIVIDAD', badge: 'NAVEGADOR', badgeColor: COLORS.WARNING },
     { id: 'updates', label: 'Actualizaciones', description: 'Comprueba GitHub Releases e instala versiones verificadas con SHA-256.', group: 'ACTIVIDAD', badge: 'GITHUB', badgeColor: COLORS.SUCCESS },
+    ...(isDeveloperBuild()
+      ? [{ id: 'monitoring' as const, label: 'Monitorización', description: 'Métricas internas de desarrollo: API, imágenes, UX, terminal y errores sanitizados.', group: 'ACTIVIDAD' as const, badge: 'DEV', badgeColor: COLORS.INFO }]
+      : []),
     { id: 'profile', label: 'Mi perfil', description: 'Identidad, contadores y enlaces reales de la cuenta conectada.', group: 'CUENTA', badge: 'WATTPAD', badgeColor: COLORS.SUCCESS },
     { id: 'settings', label: 'Configuración', description: 'Preferencias locales de Wattpad CLI: tema, autoguardado y carpeta de documentos.', group: 'CUENTA', badge: 'LOCAL', badgeColor: COLORS.INFO },
     { id: 'logout', label: 'Cerrar sesión', description: 'Desconecta esta cuenta del dispositivo. Pide confirmación antes de actuar.', group: 'CUENTA', badge: 'SEGURO', badgeColor: COLORS.WARNING },
@@ -78,9 +84,9 @@ export class MainMenuView implements ViewInterface {
     const layout = resolveLayout(width, height);
     this.ensureSelectionVisible();
 
-    const header = HeaderComponent.render({ width, workingDir: process.cwd() });
-    const footerHeight = 3;
-    const bodyHeight = Math.max(5, height - 1 - header.length - footerHeight);
+    const header = HeaderComponent.render({ width, workingDir: process.cwd(), height });
+    const footer = FooterComponent.render(this.footerHints(), width - 1, height);
+    const bodyHeight = Math.max(1, height - 1 - header.length - footer.length);
 
     let body: string[];
     if (this.showHelp) {
@@ -101,9 +107,8 @@ export class MainMenuView implements ViewInterface {
       }
     }
 
-    const footer = FooterComponent.render(this.footerHints(), width - 1);
-    const all = [...header, ...body, ...footer];
-    return fitLines(all, Math.max(6, height - 1));
+    const all = [...header, ...fitLines(body, bodyHeight), ...footer];
+    return fitLines(all, Math.max(1, height - 1));
   }
 
   public handleKey(event: KeyPressEvent): void {
@@ -125,19 +130,35 @@ export class MainMenuView implements ViewInterface {
     }
 
     if (this.showHelp) {
-      if (event.key === 'escape' || event.key === '?') this.showHelp = false;
+      if (isScrollKey(event.key)) {
+        this.helpScroll.handleKey(event.key);
+      } else if (event.key === 'escape' || event.key === '?') {
+        this.showHelp = false;
+        this.helpScroll.reset();
+      }
       return;
     }
 
     if (event.key === '?') {
       this.showHelp = true;
+      this.helpScroll.reset();
       return;
     }
 
     if (event.key === 'up' || event.key === 'wheel-up') {
-      this.moveSelection(-1);
+      this.moveSelection(event.key === 'wheel-up' ? -3 : -1);
     } else if (event.key === 'down' || event.key === 'wheel-down') {
-      this.moveSelection(1);
+      this.moveSelection(event.key === 'wheel-down' ? 3 : 1);
+    } else if (event.key === 'pageup') {
+      this.moveSelection(-5);
+    } else if (event.key === 'pagedown') {
+      this.moveSelection(5);
+    } else if (event.key === 'home') {
+      this.selectedIndex = 0;
+      this.selectedId = this.items[0]!.id;
+    } else if (event.key === 'end') {
+      this.selectedIndex = this.items.length - 1;
+      this.selectedId = this.items[this.selectedIndex]!.id;
     } else if (event.key === 'left') {
       this.moveGroup(-1);
     } else if (event.key === 'right') {
@@ -303,6 +324,9 @@ export class MainMenuView implements ViewInterface {
     } else if (item.id === 'updates') {
       lines.push(`${COLORS.TEXT_MAIN}Canal:${COLORS.RESET} estable · verificación SHA-256`);
       lines.push(`${COLORS.TEXT_MAIN}Origen:${COLORS.RESET} GitHub Releases`);
+    } else if (item.id === 'monitoring') {
+      lines.push(`${COLORS.TEXT_MAIN}Alcance:${COLORS.RESET} métricas locales observables desde el cliente`);
+      lines.push(`${COLORS.TEXT_MAIN}Privacidad:${COLORS.RESET} sin telemetría remota`);
     } else if (item.id === 'profile') {
       const profile = SessionManager.getProfile();
       lines.push(`${COLORS.TEXT_MAIN}Usuario:${COLORS.RESET} ${SessionManager.getUsername() ? `@${SessionManager.getUsername()}` : 'sin autenticar'}`);
@@ -383,7 +407,10 @@ export class MainMenuView implements ViewInterface {
     ];
     const lines = rows.map(([key, desc]) => `${COLORS.ORANGE}${key.padEnd(7, ' ')}${COLORS.RESET} ${COLORS.TEXT_MUTED}${truncate(desc, innerWidth - 8)}${COLORS.RESET}`);
     lines.push('', `${COLORS.TEXT_DIM}Las teclas contextuales solo actúan donde tienen sentido.${COLORS.RESET}`);
-    return PanelComponent.render({ width, height, title: 'Ayuda', lines });
+    const innerRows = Math.max(1, height - 2);
+    this.helpScroll.update(lines.length, innerRows);
+    const visible = lines.slice(this.helpScroll.offset, this.helpScroll.offset + innerRows);
+    return PanelComponent.render({ width, height, title: 'Ayuda', lines: visible });
   }
 }
 
