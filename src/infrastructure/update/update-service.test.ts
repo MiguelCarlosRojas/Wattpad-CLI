@@ -14,6 +14,11 @@ import {
 import { FileManager } from '../filesystem/file-manager';
 import { UpdatesView } from '../../features/updates/views/updates-view';
 import { stripAnsi, visibleLength } from '../../shared/utils/ansi';
+import { APP_CONSTANTS } from '../../shared/constants/app.constants';
+
+const currentParsed = parseVersion(APP_CONSTANTS.VERSION)!;
+const NEXT_VERSION = `${currentParsed.major}.${currentParsed.minor}.${currentParsed.patch + 1}`;
+const NEXT_TAG = `v${NEXT_VERSION}`;
 
 const originalRoot = (FileManager as any).rootDir;
 const tempDirs: string[] = [];
@@ -192,11 +197,11 @@ describe('UpdateService: comprobación, caché, historial y errores', () => {
 
 describe('UpdateService: integridad, rechazo de hash incorrecto y recuperación', () => {
   it('rechaza Releases que no son posteriores o que carecen de activos obligatorios', async () => {
-    const same = await UpdateService.installRelease(makeRelease({ tag_name: 'v0.0.7' }));
+    const same = await UpdateService.installRelease(makeRelease({ tag_name: `v${APP_CONSTANTS.VERSION}` }));
     expect(same.success).toBe(false);
     expect(same.error).toContain('no es posterior');
 
-    const incomplete = await UpdateService.installRelease(makeRelease({ tag_name: 'v0.0.8', assets: [] }));
+    const incomplete = await UpdateService.installRelease(makeRelease({ tag_name: NEXT_TAG, assets: [] }));
     expect(incomplete.success).toBe(false);
     expect(incomplete.error).toContain('SHA256SUMS.txt');
   });
@@ -208,13 +213,14 @@ describe('UpdateService: integridad, rechazo de hash incorrecto y recuperación'
     const settingsFile = path.join(root, 'config', 'settings.json');
     fs.mkdirSync(appDir, { recursive: true });
     fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-    fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify({ name: '@wattpad/cli', version: '0.0.7' }));
+    fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify({ name: '@wattpad/cli', version: APP_CONSTANTS.VERSION }));
     fs.writeFileSync(settingsFile, JSON.stringify({ autoUpdates: false }));
 
+    const zipName = `wattpad-cli-v${NEXT_VERSION}.zip`;
     const insecureRelease = makeRelease({
-      tag_name: 'v0.0.8',
+      tag_name: NEXT_TAG,
       assets: [
-        { name: 'wattpad-cli-v0.0.8.zip', browser_download_url: 'http://example.com/wattpad-cli-v0.0.8.zip' },
+        { name: zipName, browser_download_url: `http://example.com/${zipName}` },
         { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt' },
       ],
     });
@@ -224,12 +230,12 @@ describe('UpdateService: integridad, rechazo de hash incorrecto y recuperación'
 
     const payload = Buffer.from('not-a-valid-zip-but-has-hash-mismatch');
     const wrongHash = '0'.repeat(64);
-    const badHash = await UpdateService.installRelease(makeRelease({ tag_name: 'v0.0.8' }), {
+    const badHash = await UpdateService.installRelease(makeRelease({ tag_name: NEXT_TAG }), {
       appDirectory: appDir,
       dataDirectory: root,
       fetcher: (async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url.endsWith('SHA256SUMS.txt')) return new Response(`${wrongHash}  wattpad-cli-v0.0.8.zip\n`, { status: 200 });
+        if (url.endsWith('SHA256SUMS.txt')) return new Response(`${wrongHash}  ${zipName}\n`, { status: 200 });
         return new Response(payload, { status: 200 });
       }) as unknown as typeof fetch,
     });

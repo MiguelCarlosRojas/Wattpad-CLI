@@ -1,4 +1,4 @@
-# Wattpad CLI v0.0.7
+# Wattpad CLI v0.0.8
 
 Terminal app for Wattpad search, account sign-in, library and publication views, public activity counts, and local story and chapter manuscripts.
 
@@ -34,13 +34,13 @@ wattpad /update
 
 The interactive dashboard groups navigation into **EXPLORAR** (Buscar novelas, Biblioteca), **CREAR** (Mis historias, Crear historia), **ACTIVIDAD** (Notificaciones, Actualizaciones) and **CUENTA** (Mi perfil, Configuración, Cerrar sesión). The private Wattpad inbox is not shown because Wattpad retired it; the CLI never pretends to read private messages.
 
-The layout adapts to the real terminal size:
+The layout adapts to the real terminal size (`40×12` up to `180×50`):
 
 - **Large** (108×30 or more): grouped sidebar, main panel and preview panel.
 - **Medium**: sidebar and main panel.
 - **Small**: a single compact column with the full navigation and the selected description.
 
-The header always shows the logo, version, signed-in user, connection state and working directory. `↑↓` moves, `←→`/`Tab` changes section, `Enter` opens, `Esc` returns, `?` shows help, `Ctrl+R` refreshes local data, `Ctrl+P` opens the command palette and `Ctrl+C` exits. Contextual keys (`V`, `P`, `R`, `O`, `W`) only act where they make sense. Destructive actions ask for confirmation, and the selection is restored after returning from another screen.
+The header always shows the logo, version, signed-in user, connection state and working directory. `↑↓` moves, `←→`/`Tab` changes section, `Enter` opens, `Esc` returns, `?` shows help, `Ctrl+R` refreshes local data, `Ctrl+P` opens the command palette and `Ctrl+C` exits. Scrollable screens keep independent scroll state with keyboard (`↑`/`↓`/`PageUp`/`PageDown`/`Home`/`End`) and mouse wheel support (SGR Mouse Mode; set `WATTPAD_MOUSE=0` to disable). Contextual keys (`V`, `P`, `R`, `O`, `W`) only act where they make sense. Destructive actions ask for confirmation, and the selection is restored after returning from another screen.
 
 ## What each section does
 
@@ -134,4 +134,4 @@ The application uses Bun's runtime APIs and has one production dependency, `play
 
 The installed app checks GitHub Releases for stable updates at startup without blocking navigation. `/update` (or `wattpad /update`) displays the release notes and asks before installation; `wattpad /update --check` checks without installing. Updates verify `SHA256SUMS.txt` and replace only the app directory.
 
-Production configuration is loaded from `%USERPROFILE%\.wattpad\config\.env.production` on Windows (or `~/.wattpad/config/.env.production` on Unix-like systems). Use `.env.production.example` as the sanitized template. The package does not include the local `.env.production`. Application version is fixed by the installed package and cannot be overridden through environment variables.
+Production configuration is loaded from `%USERPROFILE%\.wattpad\config\.env.production` on Windows (or `~/.wattpad/config/.env.production` on Unix-like systems). No `.env*` files are tracked in Git or included in release packages. Public distributions are locked to the `release` build flavor; internal maintainer workflows are isolated in `developer` builds (see `DEVELOPMENT.md`). Application version is fixed by the installed package and cannot be overridden through environment variables.

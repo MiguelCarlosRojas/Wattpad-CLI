@@ -1,6 +1,6 @@
 # Variables de entorno — Wattpad CLI
 
-La aplicación carga variables del proceso y la configuración local del usuario desde `~/.wattpad/config/.env.production` (en Windows, `%USERPROFILE%\.wattpad\config\.env.production`). Usa `.env.production.example` como plantilla pública. El archivo `.env.production` local no se rastrea en Git ni se incluye en el ZIP de distribución. Los valores definidos en el proceso tienen prioridad.
+La aplicación carga variables del proceso y la configuración local del usuario desde `~/.wattpad/config/.env.production` (en Windows, `%USERPROFILE%\.wattpad\config\.env.production`). Ningún archivo `.env*` se rastrea en Git ni se incluye en el ZIP de distribución. Los valores definidos en el proceso tienen prioridad.
 
 | Variable | Valor por defecto | Uso |
 | --- | --- | --- |

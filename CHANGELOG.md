@@ -6,15 +6,14 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ---
 
-## [Unreleased]
+## [0.0.8] - 2026-12-28
 
-### Añido
+### Añadido
 - **Modalidades de compilación `release` y `developer`**: separación centralizada en `src/shared/config/build-flavor.ts` y compilación pública fijada en `release` mediante `bun run build:release` (`src/app/bootstrap/build-release.ts`).
-- **Observabilidad privada para desarrolladores** (exclusiva de la modalidad `developer`, no visible ni inicializada en `release`): métricas de API (promedio, mediana, P50/P95/P99), imágenes, experiencia de usuario, terminal, errores agrupados y sanitizados, exportación JSON/CSV y comandos `wattpad dev metrics ...` (`bun run dev` / `bun run dev:metrics`).
+- **Observabilidad privada para desarrolladores** (exclusiva de la modalidad `developer`, no visible ni inicializada en `release`): métricas de API (promedio, mediana, P50/P95/P99), imágenes, experiencia de usuario, terminal, errores agrupados y sanitizados, exportación JSON/CSV y acceso interno mediante `bun run dev` / `bun run dev:metrics`.
 - **Búsqueda avanzada**: filtros combinables con etiqueta explícita de alcance entre filtros del servidor (idioma numérico verificado y contenido maduro) y filtros locales sobre la página actual (género, estado, orden, etiquetas, mínimos de lecturas/votos/capítulos y fecha de actualización), además de cancelación de solicitudes obsoletas con `AbortController`.
 - **Actualizaciones automáticas configurables**: preferencia persistente `autoUpdates`, canal (`stable`/`beta`) e intervalo de comprobación en Configuración, respetados en segundo plano sin reiniciar la aplicación automáticamente.
-- **Plantilla pública de entorno y documentación separada**: añadidos `.env.production.example` (sin secretos ni sal fija) y `DEVELOPMENT.md` para flujos internos de desarrollo.
-- **Cobertura de pruebas ampliada**: nuevas pruebas para aislamiento `release`/`developer`, viewport y scroll en 6 dimensiones, calidad de imágenes, servicio y vista de actualizaciones, persistencia de configuración y búsqueda avanzada.
+- **Documentación separada**: añadido `DEVELOPMENT.md` para flujos internos de desarrollo manteniendo `README.md` centrado únicamente en funciones públicas.
 
 ### Mejorado
 - **Viewport y scroll adaptativo**: cálculo centralizado en `src/platform/terminal/layout/viewport.ts` con `ScrollState` independiente por vista y panel, compatible con terminales pequeñas (`40×12` hasta `180×50`), teclado (`↑`/`↓`/`PageUp`/`PageDown`/`Home`/`End`) y rueda del mouse.
@@ -27,13 +26,16 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 - **Altura de miniaturas en búsqueda**: corregida la doble resta de `body.length` en `SearchView` que podía recortar portadas en resultados inferiores.
 - **Scroll y límites en terminales pequeñas**: las vistas respetan `height - 1` filas y `width` columnas en las dimensiones probadas (`40×12` a `180×50`). *(Nota: la validación visual real de rueda de mouse y nitidez en píxeles de SIXEL/Kitty/iTerm2 requiere un TTY físico interactivo y no ha podido comprobarse en este entorno sin terminal gráfica.)*
 - **Comandos posicionales no registrados**: cualquier comando desconocido (incluidos `metrics` o `dev` en `release`) devuelve un error genérico sin revelar herramientas internas.
-- **Cálculo de versión en `UpdatesView`**: corregida la visualización de estado y notas de la versión actual cuando no hay actualización disponible.
+- **Visualización en `UpdatesView`**: corregida la presentación del estado al día y de las notas de la versión cuando no hay actualización disponible.
 
 ### Seguridad
 - **Aislamiento de herramientas internas**: en `release` no se registran rutas, comandos, menú ni secciones de configuración de monitorización, y `MetricsService` no lee disco, no crea `~/.wattpad/dev/` ni inicia temporizadores.
-- **Bloqueo de `BUILD_FLAVOR` en `.env`**: `src/shared/config/env.config.ts` ignora `BUILD_FLAVOR` y `__WATTPAD_BUILD_FLAVOR__` provenientes de archivos `.env.production`.
+- **Bloqueo de `BUILD_FLAVOR` en `.env`**: `src/shared/config/env.config.ts` ignora `BUILD_FLAVOR` y `__WATTPAD_BUILD_FLAVOR__` provenientes de archivos `.env`.
 - **Almacenamiento privado aislado**: en `developer`, las métricas, errores, sesiones y exportaciones se guardan exclusivamente en `~/.wattpad/dev/metrics/`, separados de sesión, configuración y manuscritos, y con telemetría remota desactivada.
-- **Protección de entorno**: `.env.production` real permanece excluido por `.gitignore`, mientras que `.env.production.example` queda permitido explícitamente sin valores secretos.
+- **Exclusión absoluta de archivos `.env*`**: ningún archivo `.env*` se rastrea en Git ni se incluye en el paquete público de distribución.
+
+### Pruebas
+- **Cobertura ampliada (178 pruebas en 21 archivos)**: nuevas suites `build-flavor.test.ts` (aislamiento `release`/`developer`), `viewport.test.ts` (matriz `40×12` a `180×50`), `image-quality.test.ts` (geometría, PNG/JPEG/WebP, SIXEL/Kitty/iTerm2/Unicode y caché), `update-service.test.ts` (SemVer, SHA-256, historial y rollback), `settings.test.ts` (persistencia y separación de UI), `search-filters.test.ts` (filtros servidor/local y cancelación) y `metrics-service.test.ts` (latencias, agrupación, rotación y sanitización).
 
 ---
 
